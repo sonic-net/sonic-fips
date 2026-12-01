@@ -1,11 +1,10 @@
-Subject: [PATCH] Load the SymCrypt engine and provider for SONiC FIPS mode
+Subject: [PATCH] Load the SymCrypt provider for SONiC FIPS mode
 
 Origin: sonic-net/sonic-fips src/openssl.patch/30-load-symcrypt-engine-provider.patch
 Source: 2ed0920f2fea7940f4b2b7f5c37e51e225eb1ea6
 Refresh context for OpenSSL 3.5.7 so the same change applies without fuzz.
 The resulting source is identical to the existing Make/quilt patch result.
 
-diff --git a/crypto/init.c b/crypto/init.c
 --- a/crypto/init.c
 +++ b/crypto/init.c
 @@ -35,6 +35,7 @@
@@ -16,34 +15,29 @@ diff --git a/crypto/init.c b/crypto/init.c
  
  static int stopped = 0;
  static uint64_t optsdone = 0;
-@@ -51,6 +52,9 @@
+@@ -51,6 +52,8 @@ static CRYPTO_RWLOCK *optsdone_lock = NU
  /* Guards simultaneous INIT_LOAD_CONFIG calls with non-NULL settings */
  static CRYPTO_RWLOCK *init_lock = NULL;
  static CRYPTO_THREAD_LOCAL in_init_config_local;
-+/* Guards SymCrypt engine/provider init re-entry */
-+static CRYPTO_THREAD_LOCAL in_init_symcrypt_engine_local;
++/* Guards SymCrypt provider init re-entry */
 +static CRYPTO_THREAD_LOCAL in_init_symcrypt_provider_local;
  
  static CRYPTO_ONCE base = CRYPTO_ONCE_STATIC_INIT;
  static int base_inited = 0;
-@@ -72,7 +76,9 @@
+@@ -72,7 +75,8 @@ DEFINE_RUN_ONCE_STATIC(ossl_init_base)
      if (!ossl_init_thread())
          goto err;
  
 -    if (!CRYPTO_THREAD_init_local(&in_init_config_local, NULL))
 +    if (!CRYPTO_THREAD_init_local(&in_init_config_local, NULL)
-+            || !CRYPTO_THREAD_init_local(&in_init_symcrypt_engine_local, NULL)
 +            || !CRYPTO_THREAD_init_local(&in_init_symcrypt_provider_local, NULL))
          goto err;
  
      base_inited = 1;
-@@ -304,6 +310,26 @@
-     if (!async_init())
-         return 0;
-     async_inited = 1;
-+    return 1;
-+}
-+
+@@ -307,6 +311,26 @@ DEFINE_RUN_ONCE_STATIC(ossl_init_async)
+     return 1;
+ }
+ 
 +static CRYPTO_ONCE provider_symcrypt = CRYPTO_ONCE_STATIC_INIT;
 +DEFINE_RUN_ONCE_STATIC(ossl_init_provider_symcrypt)
 +{
@@ -61,83 +55,21 @@ diff --git a/crypto/init.c b/crypto/init.c
 +        }
 +    }
 +
-     return 1;
- }
- 
-@@ -381,6 +407,63 @@
-     engine_load_openssl_int();
-     return 1;
- }
-+# ifndef OPENSSL_NO_SYMCRYPT_ENGINE
-+static CRYPTO_ONCE engine_symcrypt = CRYPTO_ONCE_STATIC_INIT;
-+DEFINE_RUN_ONCE_STATIC(ossl_init_engine_symcrypt)
-+{
-+    int ret = 0;
-+
-+    // Get the default engine directory from the environment - may be NULL
-+    char* load_dir = ossl_safe_getenv("OPENSSL_ENGINES");
-+
-+    #ifdef ENGINESDIR
-+    // Use the default engines directory, if defined
-+    if(load_dir == NULL)
-+    {
-+        load_dir = ENGINESDIR;
-+    }
-+    #endif
-+
-+    ENGINE *dynamic = NULL;
-+    ENGINE *symcrypt = NULL;
-+
-+    dynamic = ENGINE_by_id("dynamic");
-+    if (!dynamic)
-+        goto err;
-+
-+    // Add the engines directory to the list of directories to load from and specify that loading
-+    // from the directory list is mandatory (via DIR_LOAD = 2). Otherwise OpenSSL will try to load
-+    // the engine from the default ld search path, fail, and skip loading from the engines dir.
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "DIR_ADD", load_dir, 0))
-+        goto err;
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "DIR_LOAD", "2", 0))
-+        goto err;
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "SO_PATH", "symcryptengine.so", 0))
-+        goto err;
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "ID", "symcrypt", 0))
-+        goto err;
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "LIST_ADD", "2", 0))
-+        goto err;
-+    if (!ENGINE_ctrl_cmd_string(dynamic, "LOAD", NULL, 0))
-+        goto err;
-+
-+    symcrypt = ENGINE_by_id("symcrypt");
-+    if (!symcrypt)
-+        goto err;
-+
-+    ret = 1;
-+err:
-+    ENGINE_free(symcrypt);
-+    ENGINE_free(dynamic);
-+
-+#  ifdef OPENSSL_INIT_DEBUG
-+    fprintf(stderr, "OPENSSL_INIT: ossl_init_engine_symcrypt: %d\n",
-+        ret);
-+#  endif
-+
-+    return ret;
++    return 1;
 +}
-+# endif
- #ifndef OPENSSL_NO_RDRAND
- static CRYPTO_ONCE engine_rdrand = CRYPTO_ONCE_STATIC_INIT;
- DEFINE_RUN_ONCE_STATIC(ossl_init_engine_rdrand)
-@@ -476,6 +559,8 @@
++
+ #define BUZZ_SIZE 4096
+ #define PROC_CMDLINE "/proc/cmdline"
+ #define FIPS_ENABLE_CONF "/etc/fips/fips_enable"
+@@ -476,6 +500,7 @@ void OPENSSL_cleanup(void)
      init_lock = NULL;
  
      CRYPTO_THREAD_cleanup_local(&in_init_config_local);
-+    CRYPTO_THREAD_cleanup_local(&in_init_symcrypt_engine_local);
 +    CRYPTO_THREAD_cleanup_local(&in_init_symcrypt_provider_local);
  
      /*
       * We assume we are single-threaded for this function, i.e. no race
-@@ -717,6 +802,16 @@
+@@ -717,6 +742,16 @@ int OPENSSL_init_crypto(uint64_t opts, c
      if (!RUN_ONCE(&fips_config, ossl_init_fips_conf))
          return 0;
  
@@ -154,31 +86,3 @@ diff --git a/crypto/init.c b/crypto/init.c
  #ifndef OPENSSL_NO_ENGINE
      if ((opts & OPENSSL_INIT_ENGINE_OPENSSL)
          && !RUN_ONCE(&engine_openssl, ossl_init_engine_openssl))
-@@ -726,9 +821,24 @@
-         && !RUN_ONCE(&engine_rdrand, ossl_init_engine_rdrand))
-         return 0;
- #endif
--    if ((opts & OPENSSL_INIT_ENGINE_DYNAMIC)
--        && !RUN_ONCE(&engine_dynamic, ossl_init_engine_dynamic))
--        return 0;
-+    if (opts & OPENSSL_INIT_ENGINE_DYNAMIC)
-+    {
-+        if (!RUN_ONCE(&engine_dynamic, ossl_init_engine_dynamic))
-+            return 0;
-+
-+# ifndef OPENSSL_NO_SYMCRYPT_ENGINE
-+        int in_symcrypt_engine_init = CRYPTO_THREAD_get_local(&in_init_symcrypt_engine_local) != NULL;
-+
-+        // Skip re-entry
-+        if (g_fips_mode_enabled == 1 && !in_symcrypt_engine_init) {
-+            if (!CRYPTO_THREAD_set_local(&in_init_symcrypt_engine_local, (void *)-1))
-+                return 0;
-+
-+            if (!RUN_ONCE(&engine_symcrypt, ossl_init_engine_symcrypt))
-+                return 0;
-+        }
-+# endif
-+    }
- #ifndef OPENSSL_NO_STATIC_ENGINE
- #ifndef OPENSSL_NO_DEVCRYPTOENG
-     if ((opts & OPENSSL_INIT_ENGINE_CRYPTODEV)
