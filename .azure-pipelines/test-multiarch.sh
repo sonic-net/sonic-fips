@@ -21,7 +21,7 @@ sudo dpkg -i target/symcrypt-openssl*.deb
 # Enable SymCrypt
 sudo mkdir -p /etc/fips
 echo 1 | sudo tee /etc/fips/fips_enable
-openssl engine -v | grep -i symcrypt
+openssl list -providers | grep -i symcrypt
 
 # Cleanup OpenSSL source folder
 pushd src/openssl
