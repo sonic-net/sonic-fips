@@ -6,7 +6,7 @@ AMD64 and ARM64. It builds the exact public submodules selected by sonic-fips:
 | Input | Revision |
 | --- | --- |
 | SymCrypt 103.8.0 | `53be637dab201a4c9d95e1cf58040c85d71cf3c2` |
-| SymCrypt-OpenSSL 1.10.0 (Debian 1.8.0-24-gd744cf2-3) | `d744cf2e461f9964cbf681f396920960c9308aa7` |
+| SymCrypt-OpenSSL 1.10.0 (Debian 1.8.0-24-gd744cf2-4) | `d744cf2e461f9964cbf681f396920960c9308aa7` |
 | jitterentropy-library | `887c9871ea110e397812ff7f3b28a6269f0a2ffc` |
 | pyelftools 0.29, used by the integrity script | `15f032b22a9b870b66d3238822724addda643ca3` |
 
