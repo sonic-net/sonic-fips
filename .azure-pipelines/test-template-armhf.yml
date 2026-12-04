@@ -22,7 +22,7 @@ jobs:
 - job: QemuTest
   dependsOn: Build${{ parameters.arch }}
   displayName: Qemu-test-${{ parameters.arch }}
-  pool: sonicso1ES-amd64
+  pool: sonicso1ES-amd64-submod
   timeoutInMinutes: 600
   steps:
   - script: |
