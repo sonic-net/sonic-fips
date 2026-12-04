@@ -22,7 +22,7 @@ stages:
   jobs:
   - template: .azure-pipelines/build-template.yml
     parameters:
-      pool: sonicso1ES-amd64
+      pool: sonicso1ES-amd64-submod
   - template: .azure-pipelines/build-template.yml
     parameters:
       pool: sonicso1ES-arm64
