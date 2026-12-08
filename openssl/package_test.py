@@ -102,7 +102,7 @@ def check_development(archive, root, multiarch, scratch, epoch):
     libdir = root / "usr/lib" / multiarch
     for name in ["libssl", "libcrypto", "openssl"]:
         text = (libdir / "pkgconfig" / (name + ".pc")).read_text()
-        assert "Version: 3.5.7" in text, text
+        assert "Version: " + UPSTREAM in text, text
         assert not any(value in text for value in ["bazel-out", "execroot", "build_tmpdir"]), text
     for name in ["OpenSSLConfig.cmake", "OpenSSLConfigVersion.cmake"]:
         assert (libdir / "cmake/OpenSSL" / name).is_file()
@@ -122,9 +122,9 @@ int main(void) {
     SSL_CTX_free(ctx);
     if (length != 32 || digest[0] != 0xba || digest[31] != 0xad) return 2;
     puts(OpenSSL_version(OPENSSL_VERSION));
-    return strstr(OpenSSL_version(OPENSSL_VERSION), "OpenSSL 3.5.7") ? 0 : 3;
+    return strstr(OpenSSL_version(OPENSSL_VERSION), "OpenSSL @UPSTREAM@ ") ? 0 : 3;
 }
-''')
+'''.replace("@UPSTREAM@", UPSTREAM))
     for linkage in ["shared", "static"]:
         consumer = scratch / ("consumer_" + linkage)
         dependencies = scratch / (linkage + ".d")
@@ -140,7 +140,7 @@ int main(void) {
         headers = [name for name in dependencies.read_text().replace("\\\n", "").split()
                    if "/openssl/" in name]
         assert headers and all(name.startswith(str(root) + "/") for name in headers), headers
-        assert "OpenSSL 3.5.7" in run(str(consumer), env=dict(environment, LD_LIBRARY_PATH=str(libdir)))
+        assert "OpenSSL " + UPSTREAM + " " in run(str(consumer), env=dict(environment, LD_LIBRARY_PATH=str(libdir)))
         dynamic = run("readelf", "-d", str(consumer))
         assert ("libcrypto.so.3" in dynamic) == (linkage == "shared"), dynamic
     print("Installed development package: multiarch headers, shared and static consumers passed")
@@ -149,7 +149,11 @@ int main(void) {
 def main():
     assert len(sys.argv) == 7
     # Match Make’s dpkg-parsechangelog -STimestamp plus one day.
-    trailer = next(line for line in Path(sys.argv[6]).read_text().splitlines() if line.startswith(" -- "))
+    changelog = Path(sys.argv[6]).read_text()
+    trailer = next(line for line in changelog.splitlines() if line.startswith(" -- "))
+    # The upstream release: the changelog version before its Debian revision.
+    global UPSTREAM
+    UPSTREAM = changelog.split("(", 1)[1].split("-", 1)[0]
     epoch = int(parsedate_to_datetime(trailer.rsplit("  ", 1)[1]).timestamp()) + 86400
     multiarch = {"x86_64": "x86_64-linux-gnu", "aarch64": "aarch64-linux-gnu"}[platform.machine()]
     with tempfile.TemporaryDirectory(dir=os.environ.get("TEST_TMPDIR")) as temporary:
@@ -180,7 +184,7 @@ def main():
 
         environment = dict(os.environ, LD_LIBRARY_PATH=str(library_dir), OPENSSL_CONF=str(root / "etc/ssl/openssl.cnf"))
         version = run(str(command), "version", "-a", env=environment)
-        assert "OpenSSL 3.5.7" in version, version
+        assert "OpenSSL " + UPSTREAM + " " in version, version
         assert "built on: " + time.asctime(time.gmtime(epoch)) + " UTC" in version.splitlines(), version
         compiler = next(line for line in version.splitlines() if line.startswith("compiler: "))
         assert compiler.startswith("compiler: ./external/") and "/execroot/" not in compiler, compiler
@@ -195,7 +199,7 @@ def main():
         check_gdb(command, symbols, "main", "apps/openssl.c")
         check_gdb(library_dir / "libcrypto.so.3", symbols, "OPENSSL_init_crypto", "crypto/init.c")
         check_development(sys.argv[5], root, multiarch, Path(temporary), epoch)
-        print(f"Installed OpenSSL 3.5.7: {len(names) + 1} runtime/debug pairs, CLI digest, library loading and GDB passed")
+        print(f"Installed OpenSSL {UPSTREAM}: {len(names) + 1} runtime/debug pairs, CLI digest, library loading and GDB passed")
 
 
 if __name__ == "__main__":

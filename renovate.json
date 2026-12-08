@@ -43,6 +43,20 @@
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
+      "description": "The FIPS OpenSSL build, by Make and by Bazel, is Debian's packaging repository at the tag .gitmodules names for src/openssl. rules/openssl.mk and openssl/sources.bzl read the version from that tag, and Bazel stops if the tag and the checked-out changelog disagree. git-refs has no release dates, so the preset's minimumReleaseAge would hold it forever without timestamp-optional",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "src/openssl"
+      ],
+      "enabled": true,
+      "groupName": "FIPS OpenSSL",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "versioning": "regex:^debian/openssl-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)[_+]deb13u(?<revision>\\d+)$",
+      "allowedVersions": "/^debian\\/openssl-3\\.5\\./"
+    },
+    {
       "description": "golang-fips tags a 1.26 release as go<version>-<revision>-openssl-fips. The packages are built for one Go line, GOLANG_MAIN_VERSION in rules/golang.mk, which moves with allowedVersions. golang-fips tags 1.27 as go<version>-<revision>-hostfips-release, so moving to 1.27 also changes this pattern",
       "matchDepNames": [
         "src/golang-fips"

@@ -2,8 +2,9 @@
 # Exercise the newly compiled clients without contacting a server or using keys
 # from the build host. The foreign_cc action supplies declared library paths.
 set -eu
-[ "$#" -eq 1 ]
+[ "$#" -eq 2 ]
 receipt=$1
+openssl_version=$2
 # Run the newly linked clients against the same source-built OpenSSL that
 # configured and linked them, even when the native runner ships a newer one.
 openssl_lib="$EXT_BUILD_DEPS/build/usr/lib/$(uname -m)-linux-gnu"
@@ -28,7 +29,7 @@ portable=$(awk '$1 == "#define" && $2 == "SSH_PORTABLE" {gsub(/"/, "", $3); prin
 expected_release="$upstream$portable"
 version=$(./ssh -V 2>&1)
 case "$version" in
-    "$expected_release Debian-7+fips, OpenSSL 3.5.7 "*) ;;
+    "$expected_release Debian-7+fips, OpenSSL $openssl_version "*) ;;
     *) echo "Unexpected source/runtime version: $version" >&2; exit 1 ;;
 esac
 printf '%s\n' "$version"

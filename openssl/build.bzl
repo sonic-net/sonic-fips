@@ -1,9 +1,10 @@
 """Shared vendor build configuration for OpenSSL packages and integration tests."""
 
+load("@openssl_src//:version.bzl", _OPENSSL_SOURCE_DATE_EPOCH = "OPENSSL_SOURCE_DATE_EPOCH")
 load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
 
-# rules/openssl.mk selects 3.5.7-1~deb13u3. Make adds one day to its changelog date.
-OPENSSL_SOURCE_DATE_EPOCH = "1790799028"
+# Make adds one day to the src/openssl changelog date; sources.bzl does the same.
+OPENSSL_SOURCE_DATE_EPOCH = _OPENSSL_SOURCE_DATE_EPOCH
 
 _LIBDIR = select({
     "@platforms//cpu:x86_64": "usr/lib/x86_64-linux-gnu",

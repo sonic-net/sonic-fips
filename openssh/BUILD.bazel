@@ -1,3 +1,4 @@
+load("@openssl_src//:version.bzl", "OPENSSL_UPSTREAM_VERSION")
 load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
 load("@rules_python//python:defs.bzl", "py_test")
 load("@sonic_build_infra//binary:keep_debug_info.bzl", "keep_debug_info")
@@ -111,7 +112,7 @@ _BUILD_ENV = {
         "usr/share/man",
     ],
     out_data_files = ["client-smoke.json"] if name == "upstream_tests" else [],
-    postfix_script = 'cd "$${BUILD_TMPDIR}"\n/bin/sh "$${EXT_BUILD_ROOT}/$(execpath :client_test.sh)" "$${INSTALLDIR}/client-smoke.json"' if name == "upstream_tests" else "",
+    postfix_script = 'cd "$${BUILD_TMPDIR}"\n/bin/sh "$${EXT_BUILD_ROOT}/$(execpath :client_test.sh)" "$${INSTALLDIR}/client-smoke.json" ' + OPENSSL_UPSTREAM_VERSION if name == "upstream_tests" else "",
     set_file_prefix_map = True,
     tags = [
         "manual",

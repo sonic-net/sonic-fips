@@ -1,15 +1,23 @@
 # OpenSSL runtime and debug TARs
 
-This build uses the OpenSSL and Debian source versions selected by
-[`rules/openssl.mk`](../rules/openssl.mk): **3.5.7-1~deb13u3**, with SONiC's
-existing FIPS integration patches. It produces runtime and debug TARs for
+This build uses the Debian OpenSSL source Make builds: the `src/openssl`
+submodule, at the Debian tag [`.gitmodules`](../.gitmodules) names as its
+branch, with SONiC's existing FIPS integration patches. It produces runtime and debug TARs for
 container layers.
 
 ## Source and build contract
 
-[`sources.bzl`](sources.bzl) downloads the upstream source archive and Debian
-source patch archive with the SHA-256 values in Debian's published
-`openssl_3.5.7-1~deb13u3.dsc`. It applies the same order as Make:
+[`sources.bzl`](sources.bzl) copies the checked-out `src/openssl` submodule
+(`git submodule update --init --depth 1 src/openssl`), at the commit the
+superproject pins and without local changes; a Make build leaves its patches in
+that working tree. At `debian/openssl-3.5.7-1_deb13u3`, Debian's repository
+holds the same files as that release's upstream and Debian source archives,
+apart from eight empty upstream submodule directories. The rule stops if the
+checked-out `debian/changelog` and the `.gitmodules` tag name different
+versions. It reads the version, and the
+`SOURCE_DATE_EPOCH` Make uses (the changelog date plus one day), from the
+changelog. Renovate moves the submodule and its tag together. It applies the
+same order as Make:
 
 1. The two active SONiC runtime patches in `src/openssl.patch/series`.
 2. All patches in Debian's source series, including its security fixes.

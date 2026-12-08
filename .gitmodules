@@ -20,6 +20,7 @@
 [submodule "src/openssl"]
         path = src/openssl
         url = https://salsa.debian.org/debian/openssl
+        branch = debian/openssl-3.5.7-1_deb13u3
 [submodule "src/krb5"]
 	path = src/krb5
 	url = https://salsa.debian.org/debian/krb5
