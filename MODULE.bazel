@@ -1,0 +1,77 @@
+module(
+    name = "sonic-fips",
+    version = "0.0.6",
+    repo_name = "sonic_fips",
+    bazel_compatibility = [
+        ">=8.5.1",
+        "<=8.5.1",
+    ],
+)
+
+# sonic-build-infra comes first so that its toolchains, such as the locked
+# APT bsdtar, take precedence over those its siblings register, as they do
+# when sonic-fips is a dependency.
+bazel_dep(name = "sonic-build-infra", version = "0.0.45-77ef625a4ddafc8cdc15f3cc6aee31eabac8a5de", repo_name = "sonic_build_infra")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "bazel_skylib", version = "1.9.2")
+bazel_dep(name = "rules_cc", version = "0.2.20")
+bazel_dep(name = "rules_python", version = "1.9.0.sonic.2")
+bazel_dep(name = "rules_distroless", version = "0.9.4.sonic.26")
+bazel_dep(name = "tar.bzl", version = "0.10.5.sonic.2")
+bazel_dep(name = "rules_go", version = "0.65.0.sonic.2", repo_name = "io_bazel_rules_go")
+
+gcc = use_extension("@sonic_build_infra//toolchains/gcc:extensions.bzl", "gcc")
+use_repo(gcc, "gcc_toolchains")
+
+register_toolchains("@gcc_toolchains//:all")
+
+# The shared sonic-build-infra lock declares these package collections.
+apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
+use_repo(
+    apt,
+    "frr_deps",
+    "iproute2_deps",
+    "krb5_deps",
+    "openssh_deps",
+    "openssl_deps",
+    "python_build_deps",
+    "sysroot",
+    "trixie",
+)
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+prepared_source = use_repo_rule("@sonic_build_infra//source:prepared_source.bzl", "prepared_source")
+
+patch_tools_repository = use_repo_rule("@sonic_build_infra//source:patch_tools.bzl", "patch_tools_repository")
+
+patch_tools_repository(
+    name = "source_patch_tools",
+    lock = "@sonic_build_infra//apt:apt.lock.json",
+)
+
+# Sources
+#
+# Every component source is a submodule, at the commit sonic-fips pins, so
+# Make and Bazel build the same trees. submodule_archive writes that commit's
+# tree as source.tar. Each prepared_source below starts by extracting it, and
+# its remaining steps are the component's whole source preparation, in the
+# order its Make recipe uses. To build from release archives instead, replace
+# the extract steps that name a submodule archive:
+#
+# - salsa submodules (openssl, openssh, krb5, golang-debian): Debian's
+#   .orig.tar.* and .debian.tar.xz for the changelog version. src/openssh is
+#   kept with its quilt series applied, so that archive form also needs
+#   {"op":"patch_series","series":"debian/patches/series","format":"gnu"}
+#   right after the two archive steps.
+# - src/python3 holds only debian/: Debian's .debian.tar.xz.
+# - GitHub submodules (SymCrypt, its jitterentropy submodule, SymCrypt-OpenSSL,
+#   cpython, golang-fips): GitHub's archive of the pinned commit. The
+#   golang-fips archive has no patches/series, so its patch_series step
+#   becomes a series_input listing its patches/*.patch in name order.
+#
+# tools/check_debian_source.py checks that each salsa submodule is the source
+# Debian published.
+submodule_archive = use_repo_rule("//tools/bazel:submodule.bzl", "submodule_archive")
+
+source_version = use_repo_rule("//tools/bazel:source_version.bzl", "source_version")

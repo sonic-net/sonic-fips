@@ -1,0 +1,8 @@
+package(default_visibility = ["//visibility:public"])
+
+# The SONiC patches and package control the Make recipes also use.
+exports_files(glob([
+    "src/*.patch/**",
+    "src/golang/patches/**",
+    "src/SymCrypt-OpenSSL-Debian/debian/**",
+]))
