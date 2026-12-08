@@ -94,3 +94,61 @@ Support Federal Information Processing Standards (FIPS) for SONiC
   (symcrypt) SCOSSL (SymCrypt engine for OpenSSL)
   admin@sonic:~$ 
   ```
+
+### Bazel
+
+The Bazel build makes the 27 packages SONiC images install, as runtime TARs
+with their Debian metadata, for AMD64 and ARM64 on Debian trixie, from the
+same sources and patches as the Makefiles. It is the implementation the SONiC
+Bazel registry's `sonic-fips` module uses.
+
+| Target | What it is |
+| --- | --- |
+| `//<component>:<package>.runtime` | the package's installation TAR |
+| `//<component>:<package>.runtime_metadata` | its Debian control fields and dependencies |
+| `//<component>:<package>.runtime.debug_symbols` | its ELF debug symbols, where it has ELFs |
+| `//:runtime_packages.json` | metadata for all 27 packages |
+| `//openssl:libcrypto`, `//openssl:libssl`, `//krb5:krb5`, `//krb5:gssapi` | C libraries for other modules |
+
+The components are `symcrypt`, `openssl`, `openssh`, `krb5`, `python` and
+`golang`. `tools/bazel/presubmit_targets.txt` lists every package target. To
+build them:
+
+```
+git submodule update --init --depth 1
+git submodule update --init --recursive --depth 1 -- src/SymCrypt
+bazel build --target_pattern_file=tools/bazel/presubmit_targets.txt
+bazel test //krb5:support_test_base64 //openssh:unit_sshkey_test
+```
+
+For ARM64, add
+`--platforms=@sonic_build_infra//platforms:aarch64_trixie` (and the same
+`--host_platform` on an ARM64 machine).
+
+#### Sources
+
+The sources are the commits the submodules are pinned to, so moving a
+submodule (and its `.gitmodules` branch) moves the Bazel build too. The BUILD
+files that list source files (OpenSSL, Python, Go) or carry configure data
+must still match the new tree; a build that doesn't fails rather than
+quietly differing.
+`tools/bazel/submodule.bzl` archives each pinned commit with `git archive`;
+the working tree, which the Makefiles patch in place, is never read. A Debian
+submodule whose `.gitmodules` branch names a `debian/` tag must be at that
+tag's version.
+
+Each component's source is then prepared in `MODULE.bazel` by one
+`prepared_source` recipe: extract the archive, then apply the same Debian and
+SONiC patches as the Makefile, in the same order. Versions, release dates,
+sonames and `SOURCE_DATE_EPOCH` come from the prepared source itself
+(`debian/changelog`, `VERSION.dat`, `version.json`, Go's `VERSION`,
+`CMakeLists.txt`) through `tools/bazel/source_version.bzl`. The Go SDK that
+builds the Go tools is the go.dev release named by Go's `VERSION`, checked
+against go.dev's published SHA-256, with the prepared Go sources in place of
+its own.
+
+To build from release archives instead, as a registry entry does, replace
+each `extract` step that reads a `submodule/*.tar` input with archive steps
+for the same commit. The comment above the recipes in `MODULE.bazel` lists
+which archives match each submodule, and the two recipes whose other steps
+change with them (OpenSSH and Go).
