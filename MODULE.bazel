@@ -179,3 +179,35 @@ source_version(
     changelog = "@openssl_src//:debian/changelog",
     openssl_version_dat = "@openssl_src//:VERSION.dat",
 )
+
+# Kerberos: the SONiC series edits debian/rules, then dpkg applies Debian's
+# series with the SONiC test patches appended.
+
+submodule_archive(
+    name = "krb5_submodule",
+    path = "src/krb5",
+)
+
+prepared_source(
+    name = "krb5_src",
+    build_file = "//krb5:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/krb5.tar": "@krb5_submodule//:source.tar",
+        "sonic/90-support-openssl-crypto-impl.patch": "//:src/krb5.patch/90-support-openssl-crypto-impl.patch",
+        "sonic/test/fix-running-in-container.patch": "//:src/krb5.patch/debian.patch/fix-running-in-container.patch",
+        "sonic/test/fix-test-output.patch": "//:src/krb5.patch/debian.patch/fix-test-output.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/krb5.tar"}',
+        '{"op":"patch","input":"sonic/90-support-openssl-crypto-impl.patch","format":"gnu","fuzz":2}',
+        '{"op":"patch_series","series":"debian/patches/series"}',
+        '{"op":"patch","input":"sonic/test/fix-test-output.patch"}',
+        '{"op":"patch","input":"sonic/test/fix-running-in-container.patch"}',
+    ],
+)
+
+source_version(
+    name = "krb5_version",
+    changelog = "@krb5_src//:debian/changelog",
+)
