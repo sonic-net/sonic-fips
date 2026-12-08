@@ -75,3 +75,107 @@ patch_tools_repository(
 submodule_archive = use_repo_rule("//tools/bazel:submodule.bzl", "submodule_archive")
 
 source_version = use_repo_rule("//tools/bazel:source_version.bzl", "source_version")
+
+# SymCrypt
+
+submodule_archive(
+    name = "symcrypt_submodule",
+    path = "src/SymCrypt",
+)
+
+submodule_archive(
+    name = "jitterentropy_submodule",
+    nested = "3rdparty/jitterentropy-library",
+    path = "src/SymCrypt",
+)
+
+submodule_archive(
+    name = "symcrypt_openssl_submodule",
+    path = "src/SymCrypt-OpenSSL",
+)
+
+prepared_source(
+    name = "symcrypt_src",
+    build_file = "//symcrypt:core.BUILD.bazel",
+    inputs = {"submodule/SymCrypt.tar": "@symcrypt_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/SymCrypt.tar"}',
+    ],
+)
+
+prepared_source(
+    name = "jitterentropy_src",
+    build_file = "//symcrypt:jitter.BUILD.bazel",
+    inputs = {"submodule/jitterentropy-library.tar": "@jitterentropy_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/jitterentropy-library.tar"}',
+    ],
+)
+
+prepared_source(
+    name = "symcrypt_openssl_src",
+    build_file = "//symcrypt:provider.BUILD.bazel",
+    inputs = {"submodule/SymCrypt-OpenSSL.tar": "@symcrypt_openssl_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/SymCrypt-OpenSSL.tar"}',
+    ],
+)
+
+source_version(
+    name = "symcrypt_version",
+    symcrypt_version_json = "@symcrypt_src//:version.json",
+)
+
+source_version(
+    name = "symcrypt_openssl_version",
+    cmake_lists = "@symcrypt_openssl_src//:CMakeLists.txt",
+)
+
+# SymCrypt's FIPS module post-processing script imports pyelftools.
+http_archive(
+    name = "symcrypt_pyelftools",
+    build_file = "//symcrypt:elftools.BUILD.bazel",
+    sha256 = "ac45808647672fee66b913d0f844895e74204a85f5c0903c3e123a9072617712",
+    strip_prefix = "pyelftools-15f032b22a9b870b66d3238822724addda643ca3",
+    urls = ["https://github.com/eliben/pyelftools/archive/15f032b22a9b870b66d3238822724addda643ca3.tar.gz"],
+)
+
+# OpenSSL: the Makefile applies the SONiC series, then dpkg applies
+# Debian's series with the SONiC test patches appended.
+
+submodule_archive(
+    name = "openssl_submodule",
+    path = "src/openssl",
+)
+
+prepared_source(
+    name = "openssl_src",
+    build_file = "//openssl:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/openssl.tar": "@openssl_submodule//:source.tar",
+        "sonic/20-support-fips-mode.patch": "//:src/openssl.patch/20-support-fips-mode.patch",
+        "sonic/30-load-symcrypt-engine-provider.patch": "//:src/openssl.patch/30-load-symcrypt-engine-provider.patch",
+        "sonic/test/20-support-fips-test.patch": "//:src/openssl.patch/debian.patch/20-support-fips-test.patch",
+        "sonic/test/40-disable-test-cases-with-fips-enabled.patch": "//:src/openssl.patch/debian.patch/40-disable-test-cases-with-fips-enabled.patch",
+        "sonic/test/70-disable-evp-iv-check.patch": "//:src/openssl.patch/debian.patch/70-disable-evp-iv-check.patch",
+        "sonic/test/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch": "//:src/openssl.patch/debian.patch/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/openssl.tar"}',
+        '{"op":"patch","input":"sonic/20-support-fips-mode.patch"}',
+        '{"op":"patch","input":"sonic/30-load-symcrypt-engine-provider.patch"}',
+        # GNU patch, as quilt uses, applies the Git copy operations in this series.
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+        '{"op":"patch","input":"sonic/test/20-support-fips-test.patch"}',
+        '{"op":"patch","input":"sonic/test/40-disable-test-cases-with-fips-enabled.patch"}',
+        '{"op":"patch","input":"sonic/test/70-disable-evp-iv-check.patch"}',
+        '{"op":"patch","input":"sonic/test/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch"}',
+    ],
+)
+
+source_version(
+    name = "openssl_version",
+    changelog = "@openssl_src//:debian/changelog",
+    openssl_version_dat = "@openssl_src//:VERSION.dat",
+)
