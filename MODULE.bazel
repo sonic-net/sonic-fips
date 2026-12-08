@@ -291,3 +291,81 @@ source_version(
     name = "python_version",
     changelog = "@cpython_src//:debian/changelog",
 )
+
+# Go: src/golang/Makefile applies golang-fips's patches to the Go release,
+# then dpkg applies Debian's series with the SONiC patches appended.
+# src/golang-debian holds Debian's whole source: the Go release and debian/.
+
+submodule_archive(
+    name = "golang_debian_submodule",
+    path = "src/golang-debian",
+)
+
+submodule_archive(
+    name = "golang_fips_submodule",
+    path = "src/golang-fips",
+    paths = ["config/versions.json", "patches"],
+    # The archive gets patches/series: every patch, in name order, as the
+    # Makefile applies them. An archive form lists them in a series_input.
+    series = "patches",
+)
+
+prepared_source(
+    name = "golang_src",
+    build_file = "//golang:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/golang-debian.tar": "@golang_debian_submodule//:source.tar",
+        "submodule/golang-fips.tar": "@golang_fips_submodule//:source.tar",
+        "sonic/series": "//:src/golang/patches/series",
+        "sonic/disable-vdso-test-for-armhf.patch": "//:src/golang/patches/disable-vdso-test-for-armhf.patch",
+        "sonic/openssl-config.patch": "//:src/golang/patches/openssl-config.patch",
+        "sonic/preserve-fips140-archives.patch": "//:src/golang/patches/preserve-fips140-archives.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/golang-debian.tar"}',
+        '{"op":"extract","archive_input":"submodule/golang-fips.tar","output":"golang-fips"}',
+        '{"op":"patch_series","series":"golang-fips/patches/series","format":"native"}',
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+        '{"op":"patch_series","series_input":"sonic/series","patch_inputs":["sonic/openssl-config.patch","sonic/disable-vdso-test-for-armhf.patch","sonic/preserve-fips140-archives.patch"],"format":"gnu"}',
+    ],
+)
+
+source_version(
+    name = "golang_version",
+    changelog = "@golang_src//:debian/changelog",
+    go_version = "@golang_src//:VERSION",
+    # Like the Makefile, refuse a golang-fips patch set made for another Go release.
+    golang_fips_versions = "@golang_src//:golang-fips/config/versions.json",
+)
+
+# rules_go compiles the Go tools from golang_src with this SDK. fips_go_sdk
+# downloads the Go release golang_src's VERSION names, checking go.dev's
+# published SHA-256, and replaces its src/ with golang_src's patched tree.
+fips_go_sdk = use_repo_rule("//golang:sdk.bzl", "fips_go_sdk")
+
+go_wrap_sdk = use_repo_rule("@io_bazel_rules_go//go/private:sdk.bzl", "go_wrap_sdk_rule")
+
+fips_go_sdk(
+    name = "fips_go_sdk_files_amd64",
+    goarch = "amd64",
+    sdk_defaults_patch = "//golang:0001-debian-sdk-defaults.patch",
+    source = "@golang_src//:VERSION",
+)
+
+go_wrap_sdk(
+    name = "fips_go_sdk_amd64",
+    root_file = "@fips_go_sdk_files_amd64//:ROOT",
+)
+
+fips_go_sdk(
+    name = "fips_go_sdk_files_arm64",
+    goarch = "arm64",
+    sdk_defaults_patch = "//golang:0001-debian-sdk-defaults.patch",
+    source = "@golang_src//:VERSION",
+)
+
+go_wrap_sdk(
+    name = "fips_go_sdk_arm64",
+    root_file = "@fips_go_sdk_files_arm64//:ROOT",
+)
