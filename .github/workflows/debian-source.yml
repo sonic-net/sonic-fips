@@ -1,0 +1,44 @@
+name: Debian source match
+
+# Checks that each salsa.debian.org submodule commit matches the source
+# package Debian signed for the version in its debian/changelog. Pull requests
+# check the submodules they move; pushes to main and manual runs check all.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Salsa submodules match Debian sources
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: debian:trixie-20260918@sha256:9cc080028c43b27d2074d63a5f9caf7166d731494965616c1a6d2827a004585c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools and the current Debian archive keyring
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates debian-archive-keyring dpkg-dev git gpgv python3 xz-utils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare submodules with Debian source packages
+        run: |
+          git config --global --add safe.directory '*'
+          args=()
+          # A pull request that leaves .gitmodules and the check itself alone
+          # only checks the submodules it moves.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+             git diff --quiet HEAD^1 HEAD -- .gitmodules tools/check_debian_source.py .github/workflows/debian-source.yml; then
+            args=(--changed-from HEAD^1)
+          fi
+          python3 -I tools/check_debian_source.py "${args[@]}"
