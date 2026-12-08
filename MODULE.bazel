@@ -180,6 +180,52 @@ source_version(
     openssl_version_dat = "@openssl_src//:VERSION.dat",
 )
 
+# OpenSSH: src/openssh keeps Debian's quilt series applied. Make applies the
+# SONiC series on top; Bazel then adds its native configuration inputs.
+
+submodule_archive(
+    name = "openssh_submodule",
+    path = "src/openssh",
+)
+
+prepared_source(
+    name = "openssh_src",
+    build_file = "//openssh:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/openssh.tar": "@openssh_submodule//:source.tar",
+        "native.patch": "//openssh:0001-native-configuration-inputs.patch",
+        "sonic/0001-Put-style-as-line-number-to-ssh-session-environment-.patch": "//:src/openssh.patch/0001-Put-style-as-line-number-to-ssh-session-environment-.patch",
+        "sonic/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch": "//:src/openssh.patch/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch",
+        "sonic/0003-Export-remote-info-for-authorization.patch": "//:src/openssh.patch/0003-Export-remote-info-for-authorization.patch",
+        "sonic/0004-Remove-second-pwnam-call.patch": "//:src/openssh.patch/0004-Remove-second-pwnam-call.patch",
+        "sonic/microsoft-symcrypt-fips.patch": "//:src/openssh.patch/microsoft-symcrypt-fips.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/openssh.tar"}',
+        '{"op":"patch","input":"sonic/0001-Put-style-as-line-number-to-ssh-session-environment-.patch"}',
+        '{"op":"patch","input":"sonic/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch"}',
+        '{"op":"patch","input":"sonic/0003-Export-remote-info-for-authorization.patch"}',
+        '{"op":"patch","input":"sonic/0004-Remove-second-pwnam-call.patch"}',
+        '{"op":"patch","input":"sonic/microsoft-symcrypt-fips.patch","format":"gnu","fuzz":1}',
+        '{"op":"patch","input":"native.patch","format":"unified"}',
+    ],
+)
+
+source_version(
+    name = "openssh_version",
+    changelog = "@openssh_src//:debian/changelog",
+)
+
+# Original OpenSSH dh_runit installation templates, from the Trixie helper source.
+http_archive(
+    name = "dh_runit_src",
+    build_file = "//openssh:dh-runit.BUILD.bazel",
+    sha256 = "48cf4bd09be628c49aa3081a96a2140164b841ce60be9c91ec3070fa957157bd",
+    strip_prefix = "dh-runit-2.16.4",
+    urls = ["https://deb.debian.org/debian/pool/main/d/dh-runit/dh-runit_2.16.4.tar.xz"],
+)
+
 # Kerberos: the SONiC series edits debian/rules, then dpkg applies Debian's
 # series with the SONiC test patches appended.
 
