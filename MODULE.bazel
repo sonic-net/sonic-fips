@@ -257,3 +257,37 @@ source_version(
     name = "krb5_version",
     changelog = "@krb5_src//:debian/changelog",
 )
+
+# Python: rules/python.mk builds src/cpython with src/python3's debian/.
+
+submodule_archive(
+    name = "cpython_submodule",
+    path = "src/cpython",
+)
+
+submodule_archive(
+    name = "python3_submodule",
+    path = "src/python3",
+    # The salsa repository holds only debian/ and a .gitignore.
+    paths = ["debian"],
+)
+
+prepared_source(
+    name = "cpython_src",
+    build_file = "//python:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/cpython.tar": "@cpython_submodule//:source.tar",
+        "submodule/python3.tar": "@python3_submodule//:source.tar",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/cpython.tar"}',
+        '{"op":"extract","archive_input":"submodule/python3.tar"}',
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+    ],
+)
+
+source_version(
+    name = "python_version",
+    changelog = "@cpython_src//:debian/changelog",
+)
