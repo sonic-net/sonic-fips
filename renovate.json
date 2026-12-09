@@ -57,6 +57,34 @@
       "allowedVersions": "/^debian\\/openssl-3\\.5\\./"
     },
     {
+      "description": "symcrypt-openssl is built from SymCrypt and SymCrypt-OpenSSL release tags, and SymCrypt-OpenSSL needs at least the SymCrypt its CMakeLists.txt names (SYMCRYPT_MINIMUM_MAJOR/MINOR; SymCryptModuleInit aborts any process that loads the provider with an older SymCrypt, and both builds check it), so they move in one pull request. rules/symcrypt-openssl.mk reads the package version from the SymCrypt-OpenSSL tag. git-refs has no release dates, so the preset's minimumReleaseAge would hold them forever without timestamp-optional",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "src/SymCrypt",
+        "src/SymCrypt-OpenSSL"
+      ],
+      "enabled": true,
+      "groupName": "FIPS SymCrypt",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "SymCrypt's major version is its API version; a new one is a breaking change to symcrypt.h",
+      "matchDepNames": [
+        "src/SymCrypt"
+      ],
+      "allowedVersions": "/^v103\\./"
+    },
+    {
+      "description": "Hold SymCrypt-OpenSSL to its 1.x line",
+      "matchDepNames": [
+        "src/SymCrypt-OpenSSL"
+      ],
+      "allowedVersions": "/^v1\\./"
+    },
+    {
       "description": "golang-fips tags a 1.26 release as go<version>-<revision>-openssl-fips. The packages are built for one Go line, GOLANG_MAIN_VERSION in rules/golang.mk, which moves with allowedVersions. golang-fips tags 1.27 as go<version>-<revision>-hostfips-release, so moving to 1.27 also changes this pattern",
       "matchDepNames": [
         "src/golang-fips"
