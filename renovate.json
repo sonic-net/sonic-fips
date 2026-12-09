@@ -1,0 +1,104 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "local>sonic-net/sonic-pipelines//renovate/default"
+  ],
+  "description": "sonic-fips's default branch is main; the preset's base branches are master and the release branches. dockerfile is left out: .azure-pipelines/Dockerfile.j2 is a Jinja template whose FROM lines Renovate can't read",
+  "baseBranchPatterns": [
+    "main"
+  ],
+  "enabledManagers": [
+    "gomod",
+    "cargo",
+    "pip_requirements",
+    "pip_setup",
+    "pep621",
+    "pip-compile",
+    "github-actions",
+    "custom.regex",
+    "git-submodules"
+  ],
+  "git-submodules": {
+    "enabled": true
+  },
+  "packageRules": [
+    {
+      "description": "Only the submodules .gitmodules pins to a release tag are updated. The others have no tag to follow, and the latest commit of their branch is not a release",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The FIPS Go toolchain is built from golang-fips's tag for a Go release and Debian's packaging tag for the same release. rules/golang.mk reads both tags and fails the build until they name the same release, so they move in one pull request. Renovate looks submodule tags up with git-refs, which has no release dates, so the preset's minimumReleaseAge would hold them forever without timestamp-optional",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "src/golang-fips",
+        "src/golang-debian"
+      ],
+      "enabled": true,
+      "groupName": "FIPS Go toolchain",
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
+    {
+      "description": "The FIPS OpenSSL build, by Make and by Bazel, is Debian's packaging repository at the tag .gitmodules names for src/openssl. rules/openssl.mk and openssl/sources.bzl read the version from that tag, and Bazel stops if the tag and the checked-out changelog disagree. git-refs has no release dates, so the preset's minimumReleaseAge would hold it forever without timestamp-optional",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "src/openssl"
+      ],
+      "enabled": true,
+      "groupName": "FIPS OpenSSL",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "versioning": "regex:^debian/openssl-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)[_+]deb13u(?<revision>\\d+)$",
+      "allowedVersions": "/^debian\\/openssl-3\\.5\\./"
+    },
+    {
+      "description": "symcrypt-openssl is built from SymCrypt and SymCrypt-OpenSSL release tags, and SymCrypt-OpenSSL needs at least the SymCrypt its CMakeLists.txt names (SYMCRYPT_MINIMUM_MAJOR/MINOR; SymCryptModuleInit aborts any process that loads the provider with an older SymCrypt, and both builds check it), so they move in one pull request. rules/symcrypt-openssl.mk reads the package version from the SymCrypt-OpenSSL tag. git-refs has no release dates, so the preset's minimumReleaseAge would hold them forever without timestamp-optional",
+      "matchManagers": [
+        "git-submodules"
+      ],
+      "matchDepNames": [
+        "src/SymCrypt",
+        "src/SymCrypt-OpenSSL"
+      ],
+      "enabled": true,
+      "groupName": "FIPS SymCrypt",
+      "minimumReleaseAgeBehaviour": "timestamp-optional",
+      "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "description": "SymCrypt's major version is its API version; a new one is a breaking change to symcrypt.h",
+      "matchDepNames": [
+        "src/SymCrypt"
+      ],
+      "allowedVersions": "/^v103\\./"
+    },
+    {
+      "description": "Hold SymCrypt-OpenSSL to its 1.x line",
+      "matchDepNames": [
+        "src/SymCrypt-OpenSSL"
+      ],
+      "allowedVersions": "/^v1\\./"
+    },
+    {
+      "description": "golang-fips tags a 1.26 release as go<version>-<revision>-openssl-fips. The packages are built for one Go line, GOLANG_MAIN_VERSION in rules/golang.mk, which moves with allowedVersions. golang-fips tags 1.27 as go<version>-<revision>-hostfips-release, so moving to 1.27 also changes this pattern",
+      "matchDepNames": [
+        "src/golang-fips"
+      ],
+      "versioning": "regex:^go(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-openssl-fips$",
+      "allowedVersions": "/^go1\\.26\\./"
+    },
+    {
+      "description": "Debian tags its golang packaging as debian/<version>-<revision>. The pattern skips backport (debian/<version>-<revision>_bpo13+1) and release-candidate tags",
+      "matchDepNames": [
+        "src/golang-debian"
+      ],
+      "versioning": "regex:^debian/(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)$",
+      "allowedVersions": "/^debian\\/1\\.26\\./"
+    }
+  ]
+}

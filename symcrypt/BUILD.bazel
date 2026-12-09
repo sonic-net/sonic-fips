@@ -1,254 +1,74 @@
-load("@bazel_skylib//rules:select_file.bzl", "select_file")
-load("@rules_foreign_cc//foreign_cc:defs.bzl", "cmake_variant")
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
-load("@sonic_build_infra//binary:keep_debug_info.bzl", "keep_debug_info")
+load("@tar.bzl//tar:tar.bzl", "tar")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@sonic_build_infra//cc:runtime_test.bzl", "native_runtime_binary", "native_runtime_test")
+load("@rules_cc//cc:cc_import.bzl", "cc_import")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@sonic_build_infra//tar:sonic_deploy_tar.bzl", "sonic_deploy_tar")
 load("@sonic_build_infra//oci:debug_symbols_layer.bzl", "debug_symbols_layer")
 load("@sonic_build_infra//oci:runtime_packages.bzl", "runtime_packages")
-load("@sonic_build_infra//tar:sonic_deploy_tar.bzl", "sonic_deploy_tar")
-load(":gnu_tools.bzl", "declare_gnu_tools", "gnu_build_data", "gnu_cmake_tools")
-load(":provider_build.bzl", "PROVIDER_PLATFORMS", "symcrypt_provider")
-load(":sealed_runtime.bzl", "sealed_runtime")
-
+load(":seal.bzl", "sealed_runtime", "symcrypt_seal")
+load("@symcrypt_version//:version.bzl", "SYMCRYPT_MAJOR", "SYMCRYPT_MINOR", "SYMCRYPT_VERSION")
+load("@symcrypt_openssl_version//:version.bzl", "CMAKE_PROJECT_VERSION", "SYMCRYPT_MINIMUM_MAJOR", "SYMCRYPT_MINIMUM_MINOR")
+load(":versions.bzl", "check_symcrypt_minimum")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 package(default_visibility = ["//visibility:public"])
-
-exports_files([
-    "core.CMakeLists.txt",
-    "declared-tools.patch",
-    "0002-preserve-assembly-flags.patch",
-    "0003-build-timestamp.patch",
-])
-
-py_binary(
-    name = "python",
-    srcs = ["python.py"],
-    deps = ["@symcrypt_pyelftools//:elftools"],
-)
-
-filegroup(
-    name = "provider_platform",
-    srcs = select({
-        "@platforms//cpu:" + cpu: [platform]
-        for cpu, platform in PROVIDER_PLATFORMS.items()
-    }),
-)
-
-symcrypt_provider(name = "provider")
-
-# Only the reproducibility helper builds this target, in two isolated roots.
-# Its shared libraries have the same logical paths as the public producer.
-# The no-cache requirement forces the CMake action in each fresh output base;
-# declared core/OpenSSL dependencies retain their normal cache behavior.
-symcrypt_provider(
-    name = "provider_reproducibility_build",
-    testonly = True,
-    uncached = True,
-)
-
-[
-    filegroup(
-        name = "repro_" + output,
-        testonly = True,
-        srcs = [":provider_reproducibility_build"],
-        output_group = output,
-    )
-    for output in [
-        "symcryptengine.so",
-        "symcryptprovider.so",
-    ]
-]
-
-declare_gnu_tools()
-
-_CORE_CACHE = {
-    "CMAKE_BUILD_TYPE": "Release",
-    "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
-    "Python3_EXECUTABLE": "$(execpath :python)",
-    "SYMCRYPT_FIPS_BUILD": "ON",
-    "SYMCRYPT_FIPS_POSTPROCESS": "ON",
-    "SYMCRYPT_STRIP_BINARY": "ON",
-    "SYMCRYPT_UNIT_TESTS": "ON",
-    "SYMCRYPT_TEST_LEGACY_IMPL": "OFF",
-    "SYMCRYPT_SYMCRUST": "OFF",
-}
-
-cmake_variant(
-    name = "core",
-    build_args = ["-j4"],
-    build_data = [":python"] + select({
-        "@platforms//cpu:" + cpu: gnu_build_data(cpu)
-        for cpu in ["x86_64", "aarch64"]
-    }),
-    cache_entries = select({
-        "@platforms//cpu:" + cpu: _CORE_CACHE | gnu_cmake_tools(cpu) | {"SYMCRYPT_TARGET_ARCH": arch}
-        for cpu, arch in [("x86_64", "AMD64"), ("aarch64", "ARM64")]
-    }),
-    configuration = "Release",
-    env = {
-        "SYMCRYPT_BRANCH": "HEAD",
-        "SYMCRYPT_COMMIT_HASH": "53be637dab201a4c9d95e1cf58040c85d71cf3c2",
-        "SYMCRYPT_COMMIT_TIMESTAMP": "2025-01-28T00:44:15Z",
-        "SOURCE_DATE_EPOCH": "1738025055",
-    },
-    lib_name = "symcrypt",
-    lib_source = "@symcrypt_src//:sources",
-    out_binaries = ["symcryptunittest"],
-    out_data_files = [
-        "lib/libsymcrypt.so.103",
-        "lib/libsymcrypt.so.103.8.0",
-        "debug/libsymcrypt.so.103.8.0.debug",
-        "evidence/compile_commands.json",
-        "evidence/CMakeCache.txt",
-    ],
-    out_include_dir = "inc",
-    out_shared_libs = ["libsymcrypt.so"],
-    set_file_prefix_map = True,
-    toolchain = select({
-        "@platforms//cpu:x86_64": "@symcrypt_llvm//:cc-toolchain-x86_64-linux",
-        "@platforms//cpu:aarch64": "@symcrypt_llvm//:cc-toolchain-aarch64-linux",
-    }),
-)
-
-[
-    filegroup(
-        name = "built_" + output,
-        srcs = [":" + source],
-        output_group = output,
-    )
-    for source, output in [
-        ("core", "libsymcrypt.so.103.8.0"),
-        ("core", "libsymcrypt.so.103.8.0.debug"),
-        ("core", "symcryptunittest"),
-        ("core", "compile_commands.json"),
-        ("core", "CMakeCache.txt"),
-        ("core", "CMake_logs"),
-        ("provider", "symcryptengine.so"),
-        ("provider", "symcryptprovider.so"),
-        ("provider", "SslPlay"),
-        ("provider", "provider_compile_commands.json"),
-        ("provider", "provider_CMakeCache.txt"),
-    ]
-]
-
-select_file(
-    name = "built_CMake.log",
-    srcs = ":built_CMake_logs",
-    subpath = "symcrypt_foreign_cc/CMake.log",
-)
-
-[
-    keep_debug_info(
-        name = "packaged_" + output,
-        src = ":built_" + output,
-    )
-    for output in [
-        "libsymcrypt.so.103.8.0",
-        "libsymcrypt.so.103.8.0.debug",
-        "symcryptunittest",
-        "compile_commands.json",
-        "CMakeCache.txt",
-        "CMake.log",
-        "provider_compile_commands.json",
-        "provider_CMakeCache.txt",
-    ]
-]
-
+check_symcrypt_minimum(SYMCRYPT_MAJOR, SYMCRYPT_MINOR, SYMCRYPT_MINIMUM_MAJOR, SYMCRYPT_MINIMUM_MINOR)
+exports_files(["core.BUILD.bazel", "provider.BUILD.bazel", "jitter.BUILD.bazel", "elftools.BUILD.bazel"])
+symcrypt_seal(name = "core", src = "@symcrypt_src//:core_shared", processor = "@symcrypt_src//:fips_processor")
+cc_import(name = "sealed_core", shared_library = ":core")
+cc_library(name = "libsymcrypt", deps = [":sealed_core", "@symcrypt_src//:headers"])
 [
     sonic_deploy_tar(
         name = "components_" + cpu,
-        # The sealed core is data. Never strip, patch its RPATH, or add a
-        # debuglink after upstream computes the integrity digest.
-        srcs = [
-            ":packaged_libsymcrypt.so.103.8.0",
-            "@symcrypt_openssl_src//:LICENSE",
-            "@symcrypt_src//:upstream/3rdparty/jitterentropy-library/LICENSE.bsd",
-            "@symcrypt_src//:upstream/LICENSE",
-        ],
+        target_compatible_with = ["@platforms//cpu:" + cpu],
+        srcs = [":core"],
         binaries = {
-            "usr/lib/" + triplet + "/libsymcryptengine.so type=file uid=0 gid=0 mode=0755": ":built_symcryptengine.so",
-            "usr/lib/" + triplet + "/ossl-modules/symcryptprovider.so type=file uid=0 gid=0 mode=0755": ":built_symcryptprovider.so",
+            "usr/lib/" + triplet + "/libsymcryptengine.so type=file uid=0 gid=0 mode=0755": "@symcrypt_openssl_src//:engine_shared",
+            "usr/lib/" + triplet + "/ossl-modules/symcryptprovider.so type=file uid=0 gid=0 mode=0755": "@symcrypt_openssl_src//:provider_shared",
         },
-        force_debug_build = True,
         mtree = [
-            "usr/lib/" + triplet + "/libsymcrypt.so.103.8.0 type=file uid=0 gid=0 mode=0755 content=$(location :packaged_libsymcrypt.so.103.8.0)",
-            "usr/lib/" + triplet + "/libsymcrypt.so.103 type=link uid=0 gid=0 link=libsymcrypt.so.103.8.0",
-            "usr/lib/" + triplet + "/libsymcrypt.so type=link uid=0 gid=0 link=libsymcrypt.so.103",
+            "usr/lib/" + triplet + "/libsymcrypt.so." + SYMCRYPT_VERSION + " type=file uid=0 gid=0 mode=0755 content=$(location :core)",
+            "usr/lib/" + triplet + "/libsymcrypt.so." + SYMCRYPT_MAJOR + " type=link uid=0 gid=0 link=libsymcrypt.so." + SYMCRYPT_VERSION,
+            "usr/lib/" + triplet + "/libsymcrypt.so type=link uid=0 gid=0 link=libsymcrypt.so." + SYMCRYPT_MAJOR,
             "usr/lib/" + triplet + "/symcryptengine.so type=link uid=0 gid=0 link=libsymcryptengine.so",
             "usr/lib/" + triplet + "/engines-3/symcryptengine.so type=link uid=0 gid=0 link=../libsymcryptengine.so",
             "etc/ssl type=dir uid=0 gid=0 mode=0755",
-            "usr/share/doc/symcrypt-openssl/SymCrypt-LICENSE.txt type=file uid=0 gid=0 mode=0644 content=$(location @symcrypt_src//:upstream/LICENSE)",
-            "usr/share/doc/symcrypt-openssl/LICENSE type=file uid=0 gid=0 mode=0644 content=$(location @symcrypt_openssl_src//:LICENSE)",
-            "usr/share/doc/symcrypt-openssl/jitterentropy-LICENSE.bsd type=file uid=0 gid=0 mode=0644 content=$(location @symcrypt_src//:upstream/3rdparty/jitterentropy-library/LICENSE.bsd)",
         ],
-        target_compatible_with = ["@platforms//cpu:" + cpu],
-        visibility = ["//visibility:private"],
     )
-    for cpu, triplet in [
-        ("x86_64", "x86_64-linux-gnu"),
-        ("aarch64", "aarch64-linux-gnu"),
-    ]
+    for cpu, triplet in [("x86_64", "x86_64-linux-gnu"), ("aarch64", "aarch64-linux-gnu")]
 ]
+sealed_runtime(name = "symcrypt-openssl.runtime", tar = select({"@platforms//cpu:x86_64": ":components_x86_64", "@platforms//cpu:aarch64": ":components_aarch64"}), components = [":core"] + select({"@platforms//cpu:x86_64": [":components_x86_64"], "@platforms//cpu:aarch64": [":components_aarch64"]}))
+debug_symbols_layer(name = "symcrypt-openssl.runtime.debug_symbols", image = ":symcrypt-openssl.runtime")
+# SymCrypt-OpenSSL-Debian/Makefile fills in the release rules/symcrypt-openssl.mk
+# reads from the src/SymCrypt-OpenSSL tag; this is that release's own version.
+expand_template(name = "control", template = "//:src/SymCrypt-OpenSSL-Debian/debian/control", out = "debian/control", substitutions = {"@SYMCRYPT_OPENSSL_RELEASE@": CMAKE_PROJECT_VERSION})
+# Original SymCrypt-OpenSSL-Debian/Makefile uses dpkg-deb with its finalized
+# binary control; it does not run dh_shlibdeps or add runtime Depends.
+runtime_packages(name = "symcrypt-openssl.runtime_metadata", shlibdeps = False, control = ":control", packages = {"symcrypt-openssl": ":symcrypt-openssl.runtime"}, dependencies = ["//openssl:openssl.runtime_metadata", "//openssl:libssl3t64.runtime_metadata"])
+alias(name = "symcryptunittest", actual = "@symcrypt_src//:symcryptunittest")
 
-sealed_runtime(
-    name = "runtime",
-    core_debug = ":packaged_libsymcrypt.so.103.8.0.debug",
-    tar = select({"@platforms//cpu:" + cpu: ":components_" + cpu for cpu in [
-        "x86_64",
-        "aarch64",
-    ]}),
+native_runtime_binary(
+    name = "run_unittest",
+    binary = "@symcrypt_src//:symcryptunittest",
+    runtime_payloads = ["@sysroot//libc6:data", "@sysroot//libstdc++6:data", "@sysroot//libgcc-s1:data", "@sysroot//libatomic1:data"],
+    data = [":core"],
 )
-
-# Exercise the same automatic provider collection used by OCI debug images.
-debug_symbols_layer(
-    name = "runtime.debug_symbols",
-    image = ":runtime",
-)
-
-py_test(
-    name = "package_test",
+native_runtime_test(
+    name = "upstream_tests",
+    binary = "@symcrypt_src//:symcryptunittest",
+    runtime_payloads = ["@sysroot//libc6:data", "@sysroot//libstdc++6:data", "@sysroot//libgcc-s1:data", "@sysroot//libatomic1:data"],
     timeout = "long",
-    srcs = ["package_test.py"],
-    args = ["$(location " + label + ")" for label in [
-        ":runtime",
-        ":runtime.debug_symbols",
-        "//openssl:libssl3t64_pkg",
-        "//openssl:openssl_pkg",
-        ":packaged_libsymcrypt.so.103.8.0",
-        ":packaged_symcryptunittest",
-    ]],
-    data = [
-        ":packaged_libsymcrypt.so.103.8.0",
-        ":packaged_symcryptunittest",
-        ":runtime",
-        ":runtime.debug_symbols",
-        "//openssl:libssl3t64_pkg",
-        "//openssl:openssl_pkg",
-    ],
-    deps = [
-        "//openssl:package_test_utils",
-        "@symcrypt_pyelftools//:elftools",
-    ],
 )
 
-# Package fields and versions come from the existing Debian recipe.
-runtime_packages(
-    name = "runtime_packages.json",
-    apt_packages = {"@base_debian//libatomic1:data": "@base_debian//libatomic1:control"},
-    control = "//:src/SymCrypt-OpenSSL-Debian/debian/control",
-    dependencies = ["//openssl:runtime_packages.json"],
-    packages = {
-        "symcrypt-openssl": "//symcrypt:runtime",
-    },
+cc_binary(name = "core_consumer", testonly = True, srcs = ["core_consumer.c"], deps = [":libsymcrypt"])
+tar(
+    name = "core_test_payload",
+    testonly = True,
+    srcs = [":core"],
+    mtree = ["usr/lib/libsymcrypt.so." + SYMCRYPT_MAJOR + " type=file uid=0 gid=0 mode=0755 content=$(location :core)"],
 )
-
-py_test(
-    name = "timestamp_test",
-    srcs = ["timestamp_test.py"],
-    args = ["$(location @symcrypt_src//:upstream/scripts/version.py)"],
-    data = [
-        "@symcrypt_src//:upstream/conf/buildInfo.h.in",
-        "@symcrypt_src//:upstream/conf/symcrypt_internal_shared.inc.in",
-        "@symcrypt_src//:upstream/scripts/devops_utils.py",
-        "@symcrypt_src//:upstream/scripts/version.py",
-        "@symcrypt_src//:upstream/version.json",
-    ],
+native_runtime_test(
+    name = "sealed_core_test",
+    binary = ":core_consumer",
+    runtime_payloads = [":core_test_payload", "@sysroot//libc6:data", "@sysroot//libgcc-s1:data", "@sysroot//libatomic1:data"],
 )

@@ -1,165 +1,371 @@
 module(
     name = "sonic-fips",
     version = "0.0.6",
+    repo_name = "sonic_fips",
     bazel_compatibility = [
         ">=8.5.1",
         "<=8.5.1",
     ],
 )
 
+# sonic-build-infra comes first so that its toolchains, such as the locked
+# APT bsdtar, take precedence over those its siblings register, as they do
+# when sonic-fips is a dependency.
+bazel_dep(name = "sonic-build-infra", version = "0.0.45-77ef625a4ddafc8cdc15f3cc6aee31eabac8a5de", repo_name = "sonic_build_infra")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "rules_cc", version = "0.2.20")
-bazel_dep(name = "rules_distroless", version = "0.9.4.sonic.26")
-bazel_dep(name = "rules_foreign_cc", version = "0.16.0.sonic.2")
 bazel_dep(name = "rules_python", version = "1.9.0.sonic.2")
-bazel_dep(name = "sonic-build-infra", version = "0.0.45-77ef625a4ddafc8cdc15f3cc6aee31eabac8a5de", repo_name = "sonic_build_infra")
+bazel_dep(name = "rules_distroless", version = "0.9.4.sonic.26")
 bazel_dep(name = "tar.bzl", version = "0.10.5.sonic.2")
-
-single_version_override(
-    module_name = "rules_cc",
-    version = "0.2.20",
-)
-
-single_version_override(
-    module_name = "tar.bzl",
-    version = "0.10.5.sonic.2",
-)
+bazel_dep(name = "rules_go", version = "0.65.0.sonic.2", repo_name = "io_bazel_rules_go")
 
 gcc = use_extension("@sonic_build_infra//toolchains/gcc:extensions.bzl", "gcc")
-use_repo(
-    gcc,
-    "gcc-14.2.0-linux-target-aarch64-host-aarch64",
-    "gcc-14.2.0-linux-target-aarch64-host-x86_64",
-    "gcc-14.2.0-linux-target-x86_64-host-x86_64",
-    "gcc_toolchains",
-)
+use_repo(gcc, "gcc_toolchains")
 
 register_toolchains("@gcc_toolchains//:all")
 
-register_toolchains(
-    "@sonic_build_infra//tools/build_tools:make_toolchain",
-    "@sonic_build_infra//tools/build_tools:m4_toolchain",
-    "@sonic_build_infra//tools/build_tools:pkgconfig_toolchain",
-)
-
+# The shared sonic-build-infra lock declares these package collections.
 apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
-apt.install(
-    dependency_set = "openssl_deps",
-    packages = [
-        "libzstd-dev",
-        "libzstd1",
-        "zlib1g",
-        "zlib1g-dev",
-    ],
-    suites = [
-        "trixie",
-        "trixie-updates",
-        "trixie-security",
-    ],
-)
-use_repo(apt, "base_debian", "openssl_deps")
-
-openssl_source = use_repo_rule("//openssl:sources.bzl", "openssl_source")
-
-openssl_source(name = "openssl_src")
-
-apt.install(
-    dependency_set = "openssh_deps",
-    packages = [
-        "libaudit-dev",
-        "libaudit1",
-        "libcap-ng0",
-        "libcbor-dev",
-        "libcbor0.10",
-        "libcrypt-dev",
-        "libcrypt1",
-        "libedit-dev",
-        "libedit2",
-        "libfido2-1",
-        "libfido2-dev",
-        "libkrb5-dev",
-        "libpam0g",
-        "libpam0g-dev",
-        "libselinux1",
-        "libselinux1-dev",
-        "libtinfo6",
-        "libudev-dev",
-        "libudev1",
-        "libwrap0",
-        "libwrap0-dev",
-        "libwtmpdb-dev",
-        "libwtmpdb0",
-        "zlib1g",
-        "zlib1g-dev",
-    ],
-    suites = [
-        "trixie",
-        "trixie-updates",
-        "trixie-security",
-    ],
-)
-use_repo(apt, "openssh_deps")
-
-# Select the pinned package's direct CcInfo so source OpenSSL supplies crypto.
 use_repo(
     apt,
-    fido2_amd64 = "trixie_libfido2-dev-amd64_1.15.0-1-b1",
-    fido2_arm64 = "trixie_libfido2-dev-arm64_1.15.0-1-b1",
+    "frr_deps",
+    "iproute2_deps",
+    "krb5_deps",
+    "openssh_deps",
+    "openssl_deps",
+    "python_build_deps",
+    "sysroot",
+    "trixie",
 )
 
-openssh_source = use_repo_rule("//openssh:sources.bzl", "openssh_source")
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
-openssh_source(name = "openssh_src")
+prepared_source = use_repo_rule("@sonic_build_infra//source:prepared_source.bzl", "prepared_source")
 
-bazel_dep(name = "toolchains_llvm", version = "1.11.2")
+patch_tools_repository = use_repo_rule("@sonic_build_infra//source:patch_tools.bzl", "patch_tools_repository")
 
-sysroots = use_extension("@sonic_build_infra//toolchains/sysroot:extensions.bzl", "sysroots")
-use_repo(sysroots, "sonic_sysroot")
+patch_tools_repository(
+    name = "source_patch_tools",
+    lock = "@sonic_build_infra//apt:apt.lock.json",
+)
 
-# Core SymCrypt explicitly chooses Clang in the native recipe. Do not register
-# it globally: its cmake_variant target selects this toolchain locally.
-llvm = use_extension("//symcrypt:toolchain.bzl", "clang")
-use_repo(llvm, "symcrypt_llvm")
+# Sources
+#
+# Every component source is a submodule, at the commit sonic-fips pins, so
+# Make and Bazel build the same trees. submodule_archive writes that commit's
+# tree as source.tar. Each prepared_source below starts by extracting it, and
+# its remaining steps are the component's whole source preparation, in the
+# order its Make recipe uses. To build from release archives instead, replace
+# the extract steps that name a submodule archive:
+#
+# - salsa submodules (openssl, openssh, krb5, golang-debian): Debian's
+#   .orig.tar.* and .debian.tar.xz for the changelog version. src/openssh is
+#   kept with its quilt series applied, so that archive form also needs
+#   {"op":"patch_series","series":"debian/patches/series","format":"gnu"}
+#   right after the two archive steps.
+# - src/python3 holds only debian/: Debian's .debian.tar.xz.
+# - GitHub submodules (SymCrypt, its jitterentropy submodule, SymCrypt-OpenSSL,
+#   cpython, golang-fips): GitHub's archive of the pinned commit. The
+#   golang-fips archive has no patches/series, so its patch_series step
+#   becomes a series_input listing its patches/*.patch in name order.
+#
+# tools/check_debian_source.py checks that each salsa submodule is the source
+# Debian published.
+submodule_archive = use_repo_rule("//tools/bazel:submodule.bzl", "submodule_archive")
 
-symcrypt_source = use_repo_rule("//symcrypt:sources.bzl", "symcrypt_source")
+source_version = use_repo_rule("//tools/bazel:source_version.bzl", "source_version")
 
-symcrypt_source(name = "symcrypt_src")
+# SymCrypt
 
-symcrypt_openssl_source = use_repo_rule("//symcrypt:sources.bzl", "symcrypt_openssl_source")
+submodule_archive(
+    name = "symcrypt_submodule",
+    path = "src/SymCrypt",
+)
 
-symcrypt_openssl_source(name = "symcrypt_openssl_src")
+submodule_archive(
+    name = "jitterentropy_submodule",
+    nested = "3rdparty/jitterentropy-library",
+    path = "src/SymCrypt",
+)
 
-pyelftools_source = use_repo_rule("//symcrypt:sources.bzl", "pyelftools_source")
+submodule_archive(
+    name = "symcrypt_openssl_submodule",
+    path = "src/SymCrypt-OpenSSL",
+)
 
-pyelftools_source(name = "symcrypt_pyelftools")
-
-# Extract the declared runtime TAR for the original OpenSSL vendor suite.
-tar_tools = use_extension("@tar.bzl//tar:extensions.bzl", "toolchains")
-use_repo(tar_tools, "bsd_tar_toolchains")
-
-apt.install(
-    dependency_set = "krb5_deps",
-    packages = [
-        "comerr-dev",
-        "libcmocka-dev",
-        "libcom-err2",
-        "libkeyutils-dev",
-        "libkeyutils1",
-        "libldap-dev",
-        "liblmdb-dev",
-        "libsasl2-dev",
-        "libverto-dev",
-        "ss-dev",
-    ],
-    suites = [
-        "trixie",
-        "trixie-updates",
-        "trixie-security",
+prepared_source(
+    name = "symcrypt_src",
+    build_file = "//symcrypt:core.BUILD.bazel",
+    inputs = {"submodule/SymCrypt.tar": "@symcrypt_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/SymCrypt.tar"}',
     ],
 )
-use_repo(apt, "krb5_deps")
 
-krb5_source = use_repo_rule("//krb5:sources.bzl", "krb5_source")
+prepared_source(
+    name = "jitterentropy_src",
+    build_file = "//symcrypt:jitter.BUILD.bazel",
+    inputs = {"submodule/jitterentropy-library.tar": "@jitterentropy_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/jitterentropy-library.tar"}',
+    ],
+)
 
-krb5_source(name = "krb5_src")
+prepared_source(
+    name = "symcrypt_openssl_src",
+    build_file = "//symcrypt:provider.BUILD.bazel",
+    inputs = {"submodule/SymCrypt-OpenSSL.tar": "@symcrypt_openssl_submodule//:source.tar"},
+    steps = [
+        '{"op":"extract","archive_input":"submodule/SymCrypt-OpenSSL.tar"}',
+    ],
+)
+
+source_version(
+    name = "symcrypt_version",
+    symcrypt_version_json = "@symcrypt_src//:version.json",
+)
+
+source_version(
+    name = "symcrypt_openssl_version",
+    cmake_lists = "@symcrypt_openssl_src//:CMakeLists.txt",
+)
+
+# SymCrypt's FIPS module post-processing script imports pyelftools.
+http_archive(
+    name = "symcrypt_pyelftools",
+    build_file = "//symcrypt:elftools.BUILD.bazel",
+    sha256 = "ac45808647672fee66b913d0f844895e74204a85f5c0903c3e123a9072617712",
+    strip_prefix = "pyelftools-15f032b22a9b870b66d3238822724addda643ca3",
+    urls = ["https://github.com/eliben/pyelftools/archive/15f032b22a9b870b66d3238822724addda643ca3.tar.gz"],
+)
+
+# OpenSSL: the Makefile applies the SONiC series, then dpkg applies
+# Debian's series with the SONiC test patches appended.
+
+submodule_archive(
+    name = "openssl_submodule",
+    path = "src/openssl",
+)
+
+prepared_source(
+    name = "openssl_src",
+    build_file = "//openssl:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/openssl.tar": "@openssl_submodule//:source.tar",
+        "sonic/20-support-fips-mode.patch": "//:src/openssl.patch/20-support-fips-mode.patch",
+        "sonic/30-load-symcrypt-engine-provider.patch": "//:src/openssl.patch/30-load-symcrypt-engine-provider.patch",
+        "sonic/test/20-support-fips-test.patch": "//:src/openssl.patch/debian.patch/20-support-fips-test.patch",
+        "sonic/test/40-disable-test-cases-with-fips-enabled.patch": "//:src/openssl.patch/debian.patch/40-disable-test-cases-with-fips-enabled.patch",
+        "sonic/test/70-disable-evp-iv-check.patch": "//:src/openssl.patch/debian.patch/70-disable-evp-iv-check.patch",
+        "sonic/test/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch": "//:src/openssl.patch/debian.patch/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/openssl.tar"}',
+        '{"op":"patch","input":"sonic/20-support-fips-mode.patch"}',
+        '{"op":"patch","input":"sonic/30-load-symcrypt-engine-provider.patch"}',
+        # GNU patch, as quilt uses, applies the Git copy operations in this series.
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+        '{"op":"patch","input":"sonic/test/20-support-fips-test.patch"}',
+        '{"op":"patch","input":"sonic/test/40-disable-test-cases-with-fips-enabled.patch"}',
+        '{"op":"patch","input":"sonic/test/70-disable-evp-iv-check.patch"}',
+        '{"op":"patch","input":"sonic/test/fix-test-Check-CMS-failure-during-BIO-setup-with-stream-is-handled.patch"}',
+    ],
+)
+
+source_version(
+    name = "openssl_version",
+    changelog = "@openssl_src//:debian/changelog",
+    openssl_version_dat = "@openssl_src//:VERSION.dat",
+)
+
+# OpenSSH: src/openssh keeps Debian's quilt series applied. Make applies the
+# SONiC series on top; Bazel then adds its native configuration inputs.
+
+submodule_archive(
+    name = "openssh_submodule",
+    path = "src/openssh",
+)
+
+prepared_source(
+    name = "openssh_src",
+    build_file = "//openssh:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/openssh.tar": "@openssh_submodule//:source.tar",
+        "native.patch": "//openssh:0001-native-configuration-inputs.patch",
+        "sonic/0001-Put-style-as-line-number-to-ssh-session-environment-.patch": "//:src/openssh.patch/0001-Put-style-as-line-number-to-ssh-session-environment-.patch",
+        "sonic/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch": "//:src/openssh.patch/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch",
+        "sonic/0003-Export-remote-info-for-authorization.patch": "//:src/openssh.patch/0003-Export-remote-info-for-authorization.patch",
+        "sonic/0004-Remove-second-pwnam-call.patch": "//:src/openssh.patch/0004-Remove-second-pwnam-call.patch",
+        "sonic/microsoft-symcrypt-fips.patch": "//:src/openssh.patch/microsoft-symcrypt-fips.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/openssh.tar"}',
+        '{"op":"patch","input":"sonic/0001-Put-style-as-line-number-to-ssh-session-environment-.patch"}',
+        '{"op":"patch","input":"sonic/0002-Revert-commit-69334996-make-sshd_config-ClientAliveC.patch"}',
+        '{"op":"patch","input":"sonic/0003-Export-remote-info-for-authorization.patch"}',
+        '{"op":"patch","input":"sonic/0004-Remove-second-pwnam-call.patch"}',
+        '{"op":"patch","input":"sonic/microsoft-symcrypt-fips.patch","format":"gnu","fuzz":1}',
+        '{"op":"patch","input":"native.patch","format":"unified"}',
+    ],
+)
+
+source_version(
+    name = "openssh_version",
+    changelog = "@openssh_src//:debian/changelog",
+)
+
+# Original OpenSSH dh_runit installation templates, from the Trixie helper source.
+http_archive(
+    name = "dh_runit_src",
+    build_file = "//openssh:dh-runit.BUILD.bazel",
+    sha256 = "48cf4bd09be628c49aa3081a96a2140164b841ce60be9c91ec3070fa957157bd",
+    strip_prefix = "dh-runit-2.16.4",
+    urls = ["https://deb.debian.org/debian/pool/main/d/dh-runit/dh-runit_2.16.4.tar.xz"],
+)
+
+# Kerberos: the SONiC series edits debian/rules, then dpkg applies Debian's
+# series with the SONiC test patches appended.
+
+submodule_archive(
+    name = "krb5_submodule",
+    path = "src/krb5",
+)
+
+prepared_source(
+    name = "krb5_src",
+    build_file = "//krb5:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/krb5.tar": "@krb5_submodule//:source.tar",
+        "sonic/90-support-openssl-crypto-impl.patch": "//:src/krb5.patch/90-support-openssl-crypto-impl.patch",
+        "sonic/test/fix-running-in-container.patch": "//:src/krb5.patch/debian.patch/fix-running-in-container.patch",
+        "sonic/test/fix-test-output.patch": "//:src/krb5.patch/debian.patch/fix-test-output.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/krb5.tar"}',
+        '{"op":"patch","input":"sonic/90-support-openssl-crypto-impl.patch","format":"gnu","fuzz":2}',
+        '{"op":"patch_series","series":"debian/patches/series"}',
+        '{"op":"patch","input":"sonic/test/fix-test-output.patch"}',
+        '{"op":"patch","input":"sonic/test/fix-running-in-container.patch"}',
+    ],
+)
+
+source_version(
+    name = "krb5_version",
+    changelog = "@krb5_src//:debian/changelog",
+)
+
+# Python: rules/python.mk builds src/cpython with src/python3's debian/.
+
+submodule_archive(
+    name = "cpython_submodule",
+    path = "src/cpython",
+)
+
+submodule_archive(
+    name = "python3_submodule",
+    path = "src/python3",
+    # The salsa repository holds only debian/ and a .gitignore.
+    paths = ["debian"],
+)
+
+prepared_source(
+    name = "cpython_src",
+    build_file = "//python:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/cpython.tar": "@cpython_submodule//:source.tar",
+        "submodule/python3.tar": "@python3_submodule//:source.tar",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/cpython.tar"}',
+        '{"op":"extract","archive_input":"submodule/python3.tar"}',
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+    ],
+)
+
+source_version(
+    name = "python_version",
+    changelog = "@cpython_src//:debian/changelog",
+)
+
+# Go: src/golang/Makefile applies golang-fips's patches to the Go release,
+# then dpkg applies Debian's series with the SONiC patches appended.
+# src/golang-debian holds Debian's whole source: the Go release and debian/.
+
+submodule_archive(
+    name = "golang_debian_submodule",
+    path = "src/golang-debian",
+)
+
+submodule_archive(
+    name = "golang_fips_submodule",
+    path = "src/golang-fips",
+    paths = ["config/versions.json", "patches"],
+    # The archive gets patches/series: every patch, in name order, as the
+    # Makefile applies them. An archive form lists them in a series_input.
+    series = "patches",
+)
+
+prepared_source(
+    name = "golang_src",
+    build_file = "//golang:source.BUILD.bazel",
+    gnu_tools = "@source_patch_tools//:ROOT",
+    inputs = {
+        "submodule/golang-debian.tar": "@golang_debian_submodule//:source.tar",
+        "submodule/golang-fips.tar": "@golang_fips_submodule//:source.tar",
+        "sonic/series": "//:src/golang/patches/series",
+        "sonic/disable-vdso-test-for-armhf.patch": "//:src/golang/patches/disable-vdso-test-for-armhf.patch",
+        "sonic/openssl-config.patch": "//:src/golang/patches/openssl-config.patch",
+        "sonic/preserve-fips140-archives.patch": "//:src/golang/patches/preserve-fips140-archives.patch",
+    },
+    steps = [
+        '{"op":"extract","archive_input":"submodule/golang-debian.tar"}',
+        '{"op":"extract","archive_input":"submodule/golang-fips.tar","output":"golang-fips"}',
+        '{"op":"patch_series","series":"golang-fips/patches/series","format":"native"}',
+        '{"op":"patch_series","series":"debian/patches/series","format":"gnu"}',
+        '{"op":"patch_series","series_input":"sonic/series","patch_inputs":["sonic/openssl-config.patch","sonic/disable-vdso-test-for-armhf.patch","sonic/preserve-fips140-archives.patch"],"format":"gnu"}',
+    ],
+)
+
+source_version(
+    name = "golang_version",
+    changelog = "@golang_src//:debian/changelog",
+    go_version = "@golang_src//:VERSION",
+    # Like the Makefile, refuse a golang-fips patch set made for another Go release.
+    golang_fips_versions = "@golang_src//:golang-fips/config/versions.json",
+)
+
+# rules_go compiles the Go tools from golang_src with this SDK. fips_go_sdk
+# downloads the Go release golang_src's VERSION names, checking go.dev's
+# published SHA-256, and replaces its src/ with golang_src's patched tree.
+fips_go_sdk = use_repo_rule("//golang:sdk.bzl", "fips_go_sdk")
+
+go_wrap_sdk = use_repo_rule("@io_bazel_rules_go//go/private:sdk.bzl", "go_wrap_sdk_rule")
+
+fips_go_sdk(
+    name = "fips_go_sdk_files_amd64",
+    goarch = "amd64",
+    sdk_defaults_patch = "//golang:0001-debian-sdk-defaults.patch",
+    source = "@golang_src//:VERSION",
+)
+
+go_wrap_sdk(
+    name = "fips_go_sdk_amd64",
+    root_file = "@fips_go_sdk_files_amd64//:ROOT",
+)
+
+fips_go_sdk(
+    name = "fips_go_sdk_files_arm64",
+    goarch = "arm64",
+    sdk_defaults_patch = "//golang:0001-debian-sdk-defaults.patch",
+    source = "@golang_src//:VERSION",
+)
+
+go_wrap_sdk(
+    name = "fips_go_sdk_arm64",
+    root_file = "@fips_go_sdk_files_arm64//:ROOT",
+)
