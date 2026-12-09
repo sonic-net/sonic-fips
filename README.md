@@ -122,8 +122,14 @@ bazel test //krb5:support_test_base64 //openssh:unit_sshkey_test
 ```
 
 For ARM64, add
-`--platforms=@sonic_build_infra//platforms:aarch64_trixie` (and the same
-`--host_platform` on an ARM64 machine).
+`--platforms=@sonic_build_infra//platforms:aarch64_trixie` and build on an
+AMD64 machine (`.bazelrc` keeps `--host_platform` at `x86_64_trixie`): the
+ARM64 packages are cross-compiled, because sonic-build-infra's Python build
+tools (dtrace, the PGO runtime) only run on x86_64. Building on an ARM64 host
+is not supported; the SONiC registry cross-builds ARM64 the same way. The
+ARM64 tests run under qemu-user registered with binfmt_misc (Debian's
+`qemu-user-binfmt`, plus `libc6:arm64` for the AArch64 loader), which is how CI
+runs them on its AMD64 runner.
 
 #### Sources
 
