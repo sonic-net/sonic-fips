@@ -61,6 +61,20 @@ $(LIBSYMCRYPT):
 
 $(LIBSYMCRYPTPROVIDER): $(LIBSYMCRYPT)
 	cd ../SymCrypt-OpenSSL
+	# The package version must be the release the source is.
+	if ! grep -qxE '[[:space:]]*VERSION[[:space:]]+$(subst .,\.,$(SYMCRYPT_OPENSSL_RELEASE))[[:space:]]*' CMakeLists.txt; then
+	    echo "src/SymCrypt-OpenSSL is not SymCrypt-OpenSSL $(SYMCRYPT_OPENSSL_RELEASE); move it to the tag .gitmodules names" >&2
+	    exit 1
+	fi
+	# SymCryptModuleInit aborts any process that loads the provider if
+	# SymCrypt's API version differs from, or its minor version is below, the
+	# minimum SymCrypt-OpenSSL names. SYMCRYPT_ROOT_DIR skips CMake's check.
+	set -- $$(sed -nE 's/.*"major": *([0-9]+), *"minor": *([0-9]+).*/\1 \2/p' ../SymCrypt/version.json) \
+	    $$(sed -nE 's/^set\(SYMCRYPT_MINIMUM_(MAJOR|MINOR) "([0-9]+)"\)/\2/p' CMakeLists.txt)
+	if [ $$# -ne 4 ] || [ "$$1" != "$$3" ] || [ "$$2" -lt "$$4" ]; then
+	    echo "SymCrypt $$1.$$2 does not meet SymCrypt-OpenSSL's minimum $$3.$$4" >&2
+	    exit 1
+	fi
 	cp -P $(DEST)/libsymcrypt.so* ./
 	mkdir -p bin
 	cd bin
@@ -82,5 +96,8 @@ $(TARGET): $(DEPENDS)
 	ln -sf $(shell basename $(LIBSYMCRYPTENGINE)) $(INSTALL_PATH)/symcryptengine.so
 	ln -sf ../$(shell basename $(LIBSYMCRYPTENGINE)) $(ENGINES_PATH)/symcryptengine.so
 	cp -rf debian/* $(DEBIAN_DIR)/
+	# rules/symcrypt-openssl.mk reads the release from .gitmodules.
+	sed -i 's/@SYMCRYPT_OPENSSL_RELEASE@/$(SYMCRYPT_OPENSSL_RELEASE)/' $(DEBIAN_DIR)/control
+	grep -qxF 'Version: $(SYMCRYPT_OPENSSL_VERSION)' $(DEBIAN_DIR)/control
 	chmod a+r -R $(INSTALL_PATH)/
 	fakeroot dpkg-deb --build $(BUILD_ROOT_DIR) $(TARGET)

@@ -15,7 +15,7 @@ _COPTS = ["-O3", "-g", "-DNDEBUG", "-fPIC", "-fno-plt", "-fno-builtin-bcmp", "-f
 _LIB_COPTS = _COPTS + ["-Wstack-protector", "--param=ssp-buffer-size=4"]
 expand_template(name = "version_header", template = "conf/symcrypt_internal_shared.inc.in", out = "generated/symcrypt_internal_shared.inc", substitutions = {"@SYMCRYPT_VERSION_MAJOR@": SYMCRYPT_MAJOR, "@SYMCRYPT_VERSION_MINOR@": SYMCRYPT_MINOR, "@SYMCRYPT_VERSION_PATCH@": SYMCRYPT_PATCH})
 expand_template(name = "build_header", template = "conf/buildInfo.h.in", out = "generated/buildInfo.h", substitutions = {"@SYMCRYPT_BUILD_INFO_BRANCH@": "HEAD", "@SYMCRYPT_BUILD_INFO_COMMIT@": COMMIT_TIME + "_" + COMMIT, "@SYMCRYPT_BUILD_INFO_TIMESTAMP@": COMMIT_TIME})
-cc_library(name = "headers", hdrs = glob(["inc/**", "lib/*.h", "lib/*.cppasm", "lib/*pattern.c"]) + [":version_header", ":build_header"], includes = ["inc", "generated", "lib"], defines = ["SYMCRYPT_DO_FIPS_SELFTESTS=1"])
+cc_library(name = "headers", hdrs = glob(["inc/**", "lib/*.h", "lib/*.cppasm", "lib/*pattern.c"]) + [":version_header", ":build_header"], includes = ["inc", "generated", "lib"], defines = ["SYMCRYPT_MODULE_DO_FIPS_SELFTESTS=1", "SYMCRYPT_MODULE_USE_FIPS_ENTROPY=1"])
 py_binary(name = "asm_processor", srcs = ["scripts/symcryptasm_processor.py"], main = "scripts/symcryptasm_processor.py")
 py_binary(name = "fips_processor", srcs = ["scripts/process_fips_module.py"], main = "scripts/process_fips_module.py", deps = ["@symcrypt_pyelftools//:elftools"])
 genrule(name = "amd64_aesasm", srcs = glob(["lib/amd64/*.symcryptasm"]), outs = ["generated/amd64/aesasm.S"], tools = [":asm_processor"], cmd = "$(location :asm_processor) gas amd64 systemv $(location lib/amd64/aesasm.symcryptasm) $@")
@@ -45,10 +45,18 @@ cc_library(name = "asm_arm64", srcs = [
     ":generated/arm64/fdef_asm.S",
     ":generated/arm64/fdef369_asm.S",
     ":generated/arm64/wipe.S"
-], hdrs = ["lib/arm64/symcrypt_name_mangling.inc"], deps = [":headers"], copts = ["-ffreestanding", "-DSYMCRYPT_GAS", "-DSYMCRYPT_CPU_ARM64"], alwayslink = True, target_compatible_with = ["@platforms//cpu:aarch64"])
+], deps = [":headers"], copts = ["-ffreestanding", "-DSYMCRYPT_GAS", "-DSYMCRYPT_CPU_ARM64"], alwayslink = True, target_compatible_with = ["@platforms//cpu:aarch64"])
 cc_library(name = "aes_ymm", srcs = ["lib/aes-ymm.c"], deps = [":headers"], copts = _LIB_COPTS + ["-std=gnu11", "-Wno-incompatible-pointer-types"] + select({"@platforms//cpu:x86_64":[
     "-mavx",
     "-mavx2",
+    "-mvaes",
+    "-mvpclmulqdq"
+], "@platforms//cpu:aarch64":[]}), alwayslink = True)
+cc_library(name = "aes_zmm", srcs = ["lib/aes-zmm.c"], deps = [":headers"], copts = _LIB_COPTS + ["-std=gnu11", "-Wno-incompatible-pointer-types"] + select({"@platforms//cpu:x86_64":[
+    "-mavx512f",
+    "-mavx512bw",
+    "-mavx512dq",
+    "-mavx512vl",
     "-mvaes",
     "-mvpclmulqdq"
 ], "@platforms//cpu:aarch64":[]}), alwayslink = True)
@@ -92,10 +100,14 @@ cc_library(name = "common", srcs = [
     "lib/ccm.c",
     "lib/chacha20_poly1305.c",
     "lib/chacha20.c",
+    "lib/composite_encoding.c",
+    "lib/composite_mldsa.c",
+    "lib/composite_mlkem.c",
     "lib/cpuid_notry.c",
     "lib/cpuid_um.c",
     "lib/cpuid.c",
     "lib/crt.c",
+    "lib/data_accessors.c",
     "lib/DesTables.c",
     "lib/desx.c",
     "lib/dh.c",
@@ -106,6 +118,7 @@ cc_library(name = "common", srcs = [
     "lib/ec_dh.c",
     "lib/ec_dispatch.c",
     "lib/ec_dsa.c",
+    "lib/ec_internal_curve_params.c",
     "lib/ec_internal_curves.c",
     "lib/ec_montgomery.c",
     "lib/ec_mul.c",
@@ -201,6 +214,7 @@ cc_library(name = "common", srcs = [
     "lib/mlkem_primitives.c"
 ] + select({"@platforms//cpu:x86_64":["lib/linux/intrinsics.c"], "@platforms//cpu:aarch64":[]}), deps = [":headers"] + [
     ":aes_ymm",
+    ":aes_zmm",
     ":sha256Par_ymm",
     ":sha512Par_ymm",
     ":sha256_xmm",
@@ -208,11 +222,13 @@ cc_library(name = "common", srcs = [
     ":sha512_ymm"
 ] + select({"@platforms//cpu:x86_64":[":asm_amd64"], "@platforms//cpu:aarch64":[":asm_arm64"]}), copts = _LIB_COPTS + ["-std=gnu11", "-Wno-incompatible-pointer-types"], linkopts = ["-latomic"], alwayslink = True)
 cc_library(name = "posix_environment", srcs = ["lib/env_posixUserMode.c"], deps = [":common"], copts = _LIB_COPTS + ["-std=gnu11"], alwayslink = True)
-cc_library(name = "module_objects", srcs = ["modules/linux/common/module.c", "modules/linux/common/rng.c", "modules/linux/generic/statusindicator.c", "modules/linux/common/optional/rngforkdetection.c", "modules/linux/common/optional/rngsecureurandom.c", "modules/linux/common/optional/module_linuxUserMode.c", "modules/linux/common/callbacks_pthread.c", "modules/linux/common/integrity.c", "modules/linux/common/optional/rngfipsjitter.c"], hdrs = glob(["modules/**/*.h"]), includes = ["modules/linux/common"], deps = [":posix_environment", "@jitterentropy_src//:jitterentropy"], copts = _COPTS + ["-std=gnu11"], linkopts = ["-lpthread"], alwayslink = True)
-cc_shared_library(name = "core_shared", deps = [":module_objects"], shared_lib_name = "libsymcrypt.so." + SYMCRYPT_VERSION, additional_linker_inputs = ["modules/linux/common/exports.ver"], user_link_flags = ["-Wl,-soname,libsymcrypt.so." + SYMCRYPT_MAJOR, "-Wl,-Bsymbolic", "-Wl,-z,relro", "-Wl,-z,noexecstack", "-Wl,-z,now", "-Wl,-gc-sections", "-Wl,--build-id", "-Wl,--version-script=$(location modules/linux/common/exports.ver)", "-nostdlib", "-nodefaultlibs", "-nostartfiles"], features = ["-strip_debug_symbols"])
+cc_library(name = "module_objects", srcs = ["modules/posix/common/module.c", "modules/posix/common/rng.c", "modules/posix/generic/statusindicator.c", "modules/posix/common/optional/rngforkdetection.c", "modules/posix/common/optional/rngsecureurandom.c", "modules/posix/common/optional/module_posixUserMode.c", "modules/posix/common/callbacks_pthread.c", "modules/posix/common/integrity.c", "modules/posix/common/optional/rngfipsjitter.c"], hdrs = glob(["modules/**/*.h"]), includes = ["modules/posix/common"], deps = [":posix_environment", "@jitterentropy_src//:jitterentropy"], copts = _COPTS + ["-std=gnu11"], linkopts = ["-lpthread"], alwayslink = True)
+cc_shared_library(name = "core_shared", deps = [":module_objects"], shared_lib_name = "libsymcrypt.so." + SYMCRYPT_VERSION, additional_linker_inputs = ["modules/posix/common/exports.ver"], user_link_flags = ["-Wl,-soname,libsymcrypt.so." + SYMCRYPT_MAJOR, "-Wl,-Bsymbolic", "-Wl,-z,relro", "-Wl,-z,noexecstack", "-Wl,-z,now", "-Wl,-gc-sections", "-Wl,--build-id", "-Wl,--version-script=$(location modules/posix/common/exports.ver)", "-nostdlib", "-nodefaultlibs", "-nostartfiles"], features = ["-strip_debug_symbols"])
 genrule(name = "kat_kat_IEEE802_11SaeCustom_dat", srcs = ["unittest/kat_IEEE802_11SaeCustom.dat"], outs = ["test_resources/kat_IEEE802_11SaeCustom.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_IEEE802_11SaeCustom_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_IEEE802_11SaeCustom.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_authenc_dat", srcs = ["unittest/kat_authenc.dat"], outs = ["test_resources/kat_authenc.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_authenc_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_authenc.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_blockcipher_dat", srcs = ["unittest/kat_blockcipher.dat"], outs = ["test_resources/kat_blockcipher.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_blockcipher_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_blockcipher.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
+genrule(name = "kat_kat_composite_kem_dat", srcs = ["unittest/kat_composite_kem.dat"], outs = ["test_resources/kat_composite_kem.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_composite_kem_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_composite_kem.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
+genrule(name = "kat_kat_composite_mldsa_dat", srcs = ["unittest/kat_composite_mldsa.dat"], outs = ["test_resources/kat_composite_mldsa.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_composite_mldsa_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_composite_mldsa.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_cxof_dat", srcs = ["unittest/kat_cxof.dat"], outs = ["test_resources/kat_cxof.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_cxof_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_cxof.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_dh_dat", srcs = ["unittest/kat_dh.dat"], outs = ["test_resources/kat_dh.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_dh_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_dh.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_dsa_dat", srcs = ["unittest/kat_dsa.dat"], outs = ["test_resources/kat_dsa.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_dsa_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_dsa.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
@@ -220,6 +236,7 @@ genrule(name = "kat_kat_ecdsa_dat", srcs = ["unittest/kat_ecdsa.dat"], outs = ["
 genrule(name = "kat_kat_hash_dat", srcs = ["unittest/kat_hash.dat"], outs = ["test_resources/kat_hash.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_hash_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_hash.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_hash_long_dat", srcs = ["unittest/kat_hash_long.dat"], outs = ["test_resources/kat_hash_long.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_hash_long_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_hash_long.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_hbs_dat", srcs = ["unittest/kat_hbs.dat"], outs = ["test_resources/kat_hbs.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_hbs_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_hbs.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
+genrule(name = "kat_kat_hpke_dat", srcs = ["unittest/kat_hpke.dat"], outs = ["test_resources/kat_hpke.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_hpke_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_hpke.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_kdf_dat", srcs = ["unittest/kat_kdf.dat"], outs = ["test_resources/kat_kdf.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_kdf_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_kdf.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_kem_dat", srcs = ["unittest/kat_kem.dat"], outs = ["test_resources/kat_kem.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_kem_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_kem.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
 genrule(name = "kat_kat_keywrap_dat", srcs = ["unittest/kat_keywrap.dat"], outs = ["test_resources/kat_keywrap.dat.h"], cmd = "printf '%s\\n' '#pragma once' 'static const char kat_keywrap_dat[] = R\"for_c++_include(' > $@; cat $(location unittest/kat_keywrap.dat) >> $@; printf '%s\\n' ')for_c++_include\";' >> $@")
@@ -237,6 +254,8 @@ write_file(name = "resource_index", out = "test_resources/resource.h", content =
     "#include \"kat_IEEE802_11SaeCustom.dat.h\"",
     "#include \"kat_authenc.dat.h\"",
     "#include \"kat_blockcipher.dat.h\"",
+    "#include \"kat_composite_kem.dat.h\"",
+    "#include \"kat_composite_mldsa.dat.h\"",
     "#include \"kat_cxof.dat.h\"",
     "#include \"kat_dh.dat.h\"",
     "#include \"kat_dsa.dat.h\"",
@@ -244,6 +263,7 @@ write_file(name = "resource_index", out = "test_resources/resource.h", content =
     "#include \"kat_hash.dat.h\"",
     "#include \"kat_hash_long.dat.h\"",
     "#include \"kat_hbs.dat.h\"",
+    "#include \"kat_hpke.dat.h\"",
     "#include \"kat_kdf.dat.h\"",
     "#include \"kat_kem.dat.h\"",
     "#include \"kat_keywrap.dat.h\"",
@@ -260,6 +280,8 @@ write_file(name = "resource_index", out = "test_resources/resource.h", content =
     "    if (strcasecmp(resourceName, \"kat_IEEE802_11SaeCustom.dat\") == 0) { *bytes = kat_IEEE802_11SaeCustom_dat; return sizeof(kat_IEEE802_11SaeCustom_dat); }",
     "    if (strcasecmp(resourceName, \"kat_authenc.dat\") == 0) { *bytes = kat_authenc_dat; return sizeof(kat_authenc_dat); }",
     "    if (strcasecmp(resourceName, \"kat_blockcipher.dat\") == 0) { *bytes = kat_blockcipher_dat; return sizeof(kat_blockcipher_dat); }",
+    "    if (strcasecmp(resourceName, \"kat_composite_kem.dat\") == 0) { *bytes = kat_composite_kem_dat; return sizeof(kat_composite_kem_dat); }",
+    "    if (strcasecmp(resourceName, \"kat_composite_mldsa.dat\") == 0) { *bytes = kat_composite_mldsa_dat; return sizeof(kat_composite_mldsa_dat); }",
     "    if (strcasecmp(resourceName, \"kat_cxof.dat\") == 0) { *bytes = kat_cxof_dat; return sizeof(kat_cxof_dat); }",
     "    if (strcasecmp(resourceName, \"kat_dh.dat\") == 0) { *bytes = kat_dh_dat; return sizeof(kat_dh_dat); }",
     "    if (strcasecmp(resourceName, \"kat_dsa.dat\") == 0) { *bytes = kat_dsa_dat; return sizeof(kat_dsa_dat); }",
@@ -267,6 +289,7 @@ write_file(name = "resource_index", out = "test_resources/resource.h", content =
     "    if (strcasecmp(resourceName, \"kat_hash.dat\") == 0) { *bytes = kat_hash_dat; return sizeof(kat_hash_dat); }",
     "    if (strcasecmp(resourceName, \"kat_hash_long.dat\") == 0) { *bytes = kat_hash_long_dat; return sizeof(kat_hash_long_dat); }",
     "    if (strcasecmp(resourceName, \"kat_hbs.dat\") == 0) { *bytes = kat_hbs_dat; return sizeof(kat_hbs_dat); }",
+    "    if (strcasecmp(resourceName, \"kat_hpke.dat\") == 0) { *bytes = kat_hpke_dat; return sizeof(kat_hpke_dat); }",
     "    if (strcasecmp(resourceName, \"kat_kdf.dat\") == 0) { *bytes = kat_kdf_dat; return sizeof(kat_kdf_dat); }",
     "    if (strcasecmp(resourceName, \"kat_kem.dat\") == 0) { *bytes = kat_kem_dat; return sizeof(kat_kem_dat); }",
     "    if (strcasecmp(resourceName, \"kat_keywrap.dat\") == 0) { *bytes = kat_keywrap_dat; return sizeof(kat_keywrap_dat); }",
@@ -282,8 +305,9 @@ write_file(name = "resource_index", out = "test_resources/resource.h", content =
     "    return 0;",
     "}"
 ])
-cc_library(name = "test_resources", hdrs = [":resource_index"] + [":kat_kat_IEEE802_11SaeCustom_dat", ":kat_kat_authenc_dat", ":kat_kat_blockcipher_dat", ":kat_kat_cxof_dat", ":kat_kat_dh_dat", ":kat_kat_dsa_dat", ":kat_kat_ecdsa_dat", ":kat_kat_hash_dat", ":kat_kat_hash_long_dat", ":kat_kat_hbs_dat", ":kat_kat_kdf_dat", ":kat_kat_kem_dat", ":kat_kat_keywrap_dat", ":kat_kat_kmac_dat", ":kat_kat_mac_dat", ":kat_kat_pqdsa_dat", ":kat_kat_rng_dat", ":kat_kat_rsaenc_dat", ":kat_kat_rsasign_dat", ":kat_kat_streamcipher_dat", ":kat_kat_xof_dat", ":kat_kat_xts_dat"], includes = ["test_resources"])
-cc_library(name = "unittest_objects", srcs = ["unittest/lib/callback.cpp", "unittest/lib/kat.cpp", "unittest/lib/main.cpp", "unittest/lib/perf.cpp", "unittest/lib/perfPrint.cpp", "unittest/lib/printtable.cpp", "unittest/lib/ref_implementations.cpp", "unittest/lib/resultMerge.cpp", "unittest/lib/rndDriver.cpp", "unittest/lib/rng.cpp", "unittest/lib/sc_implementations.cpp", "unittest/lib/testAesCtrDrbg.cpp", "unittest/lib/testArithmetic.cpp", "unittest/lib/testAuthEnc.cpp", "unittest/lib/testBlockCiphers.cpp", "unittest/lib/testCustomizableXof.cpp", "unittest/lib/testDh.cpp", "unittest/lib/testDsa.cpp", "unittest/lib/testEcc.cpp", "unittest/lib/testhash.cpp", "unittest/lib/testHbs.cpp", "unittest/lib/testKdf.cpp", "unittest/lib/testKem.cpp", "unittest/lib/testKeyWrap.cpp", "unittest/lib/testKmac.cpp", "unittest/lib/testMac.cpp", "unittest/lib/testMontgomery.cpp", "unittest/lib/testMultiThread.cpp", "unittest/lib/testPaddingPkcs7.cpp", "unittest/lib/testRsaEnc.cpp", "unittest/lib/testRsaSign.cpp", "unittest/lib/testPqDsa.cpp", "unittest/lib/testScsTable.cpp", "unittest/lib/testScsTools.cpp", "unittest/lib/testSelftest.cpp", "unittest/lib/testServiceIndicator.cpp", "unittest/lib/testStatusIndicator.cpp", "unittest/lib/testStreamCipher.cpp", "unittest/lib/testTlsCbcHmac.cpp", "unittest/lib/testutil.cpp", "unittest/lib/testWipe.cpp", "unittest/lib/testXof.cpp", "unittest/lib/testXts.cpp", "unittest/lib/env_linuxSymCryptUnittest.cpp"], hdrs = glob(["unittest/inc/**", "unittest/lib/*.h", "unittest/lib/*pattern.cpp", "unittest/lib/env_commonSymCryptUnittest.cpp", "unittest/lib/selftestFuncList.cpp", "unittest/lib/main_exe_common.cpp", "modules/*.h"]), includes = ["unittest/inc", "unittest/lib", "unittest/resource"], deps = [":common", ":test_resources"] + select({"@platforms//cpu:x86_64": [":test_asm"], "@platforms//cpu:aarch64": []}), copts = _COPTS + ["-std=c++17", "-Wno-write-strings"], defines = ["INCLUDE_IMPL_CAPI=0", "INCLUDE_IMPL_CNG=0", "INCLUDE_IMPL_MSBIGNUM=0", "INCLUDE_IMPL_RSA32=0"], alwayslink = True)
+cc_library(name = "test_resources", hdrs = [":resource_index"] + [":kat_kat_IEEE802_11SaeCustom_dat", ":kat_kat_authenc_dat", ":kat_kat_blockcipher_dat", ":kat_kat_composite_kem_dat", ":kat_kat_composite_mldsa_dat", ":kat_kat_cxof_dat", ":kat_kat_dh_dat", ":kat_kat_dsa_dat", ":kat_kat_ecdsa_dat", ":kat_kat_hash_dat", ":kat_kat_hash_long_dat", ":kat_kat_hbs_dat", ":kat_kat_hpke_dat", ":kat_kat_kdf_dat", ":kat_kat_kem_dat", ":kat_kat_keywrap_dat", ":kat_kat_kmac_dat", ":kat_kat_mac_dat", ":kat_kat_pqdsa_dat", ":kat_kat_rng_dat", ":kat_kat_rsaenc_dat", ":kat_kat_rsasign_dat", ":kat_kat_streamcipher_dat", ":kat_kat_xof_dat", ":kat_kat_xts_dat"], includes = ["test_resources"])
+cc_library(name = "plus", srcs = ["lib_plus/ec_encoding.c", "lib_plus/hpke.c", "lib_plus/hpke_aead.c", "lib_plus/hpke_kdf.c", "lib_plus/hpke_kem.c", "lib_plus/hpke_kem_dhkem.c"], hdrs = glob(["lib_plus/*.h"]), deps = [":headers", ":common"], includes = ["inc/symcrypt_plus", "lib_plus"], copts = _LIB_COPTS + ["-std=gnu11"], alwayslink = True)
+cc_library(name = "unittest_objects", srcs = ["unittest/lib/callback.cpp", "unittest/lib/kat.cpp", "unittest/lib/main.cpp", "unittest/lib/perf.cpp", "unittest/lib/perfPrint.cpp", "unittest/lib/printtable.cpp", "unittest/lib/ref_implementations.cpp", "unittest/lib/resultMerge.cpp", "unittest/lib/rndDriver.cpp", "unittest/lib/rng.cpp", "unittest/lib/sc_implementations.cpp", "unittest/lib/testAccessors.cpp", "unittest/lib/testAesCtrDrbg.cpp", "unittest/lib/testArithmetic.cpp", "unittest/lib/testAuthEnc.cpp", "unittest/lib/testBlockCiphers.cpp", "unittest/lib/testCompositeHelpers.cpp", "unittest/lib/testCustomizableXof.cpp", "unittest/lib/testDh.cpp", "unittest/lib/testDsa.cpp", "unittest/lib/testEcc.cpp", "unittest/lib/testEcEncoding.cpp", "unittest/lib/testhash.cpp", "unittest/lib/testHbs.cpp", "unittest/lib/testKdf.cpp", "unittest/lib/testKem.cpp", "unittest/lib/testHpke.cpp", "unittest/lib/testKeyWrap.cpp", "unittest/lib/testKmac.cpp", "unittest/lib/testMac.cpp", "unittest/lib/testMontgomery.cpp", "unittest/lib/testMultiThread.cpp", "unittest/lib/testPaddingPkcs7.cpp", "unittest/lib/testRsaEnc.cpp", "unittest/lib/testRsaSign.cpp", "unittest/lib/testPqDsa.cpp", "unittest/lib/testScsTable.cpp", "unittest/lib/testScsTools.cpp", "unittest/lib/testSelftest.cpp", "unittest/lib/testServiceIndicator.cpp", "unittest/lib/testStatusIndicator.cpp", "unittest/lib/testStreamCipher.cpp", "unittest/lib/testTlsCbcHmac.cpp", "unittest/lib/testutil.cpp", "unittest/lib/testWipe.cpp", "unittest/lib/testXof.cpp", "unittest/lib/testXts.cpp", "unittest/lib/env_linuxSymCryptUnittest.cpp"], hdrs = glob(["unittest/inc/**", "unittest/lib/*.h", "unittest/lib/*pattern.cpp", "unittest/lib/env_commonSymCryptUnittest.cpp", "unittest/lib/selftestFuncList.cpp", "unittest/lib/main_exe_common.cpp", "modules/*.h"]), includes = ["unittest/inc", "unittest/lib", "unittest/resource"], deps = [":plus", ":test_resources"] + select({"@platforms//cpu:x86_64": [":test_asm"], "@platforms//cpu:aarch64": []}), copts = _COPTS + ["-std=c++17", "-Wno-write-strings"], defines = ["INCLUDE_IMPL_CAPI=0", "INCLUDE_IMPL_CNG=0", "INCLUDE_IMPL_MSBIGNUM=0", "INCLUDE_IMPL_RSA32=0"], alwayslink = True)
 cc_binary(name = "symcryptunittest", srcs = ["unittest/exe_posix/main_exe.cpp"], deps = [":unittest_objects"], copts = _COPTS + ["-std=c++17"] + select({"@platforms//cpu:x86_64":["-mavx", "-mavx2"], "@platforms//cpu:aarch64":[]}), linkopts = ["-ldl", "-lpthread", "-Wl,--as-needed", "-Wl,--dynamic-list=$(location unittest/exe_posix/dynamic-list.ver)"], additional_linker_inputs = ["unittest/exe_posix/dynamic-list.ver"], features = ["-strip_debug_symbols"])
 
-cc_library(name = "test_asm", srcs = ["unittest/lib/amd64/saveymm-gas.asm"], copts = ["-x", "assembler", "-g"], alwayslink = True, target_compatible_with = ["@platforms//cpu:x86_64"])
+cc_library(name = "test_asm", srcs = ["unittest/lib/amd64/saveymm-gas.asm", "unittest/lib/amd64/savezmm-gas.asm"], copts = ["-x", "assembler", "-g"], alwayslink = True, target_compatible_with = ["@platforms//cpu:x86_64"])

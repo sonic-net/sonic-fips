@@ -7,8 +7,12 @@ load("@sonic_build_infra//tar:sonic_deploy_tar.bzl", "sonic_deploy_tar")
 load("@sonic_build_infra//oci:debug_symbols_layer.bzl", "debug_symbols_layer")
 load("@sonic_build_infra//oci:runtime_packages.bzl", "runtime_packages")
 load(":seal.bzl", "sealed_runtime", "symcrypt_seal")
-load("@symcrypt_version//:version.bzl", "SYMCRYPT_MAJOR", "SYMCRYPT_VERSION")
+load("@symcrypt_version//:version.bzl", "SYMCRYPT_MAJOR", "SYMCRYPT_MINOR", "SYMCRYPT_VERSION")
+load("@symcrypt_openssl_version//:version.bzl", "CMAKE_PROJECT_VERSION", "SYMCRYPT_MINIMUM_MAJOR", "SYMCRYPT_MINIMUM_MINOR")
+load(":versions.bzl", "check_symcrypt_minimum")
+load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 package(default_visibility = ["//visibility:public"])
+check_symcrypt_minimum(SYMCRYPT_MAJOR, SYMCRYPT_MINOR, SYMCRYPT_MINIMUM_MAJOR, SYMCRYPT_MINIMUM_MINOR)
 exports_files(["core.BUILD.bazel", "provider.BUILD.bazel", "jitter.BUILD.bazel", "elftools.BUILD.bazel"])
 symcrypt_seal(name = "core", src = "@symcrypt_src//:core_shared", processor = "@symcrypt_src//:fips_processor")
 cc_import(name = "sealed_core", shared_library = ":core")
@@ -35,9 +39,12 @@ cc_library(name = "libsymcrypt", deps = [":sealed_core", "@symcrypt_src//:header
 ]
 sealed_runtime(name = "symcrypt-openssl.runtime", tar = select({"@platforms//cpu:x86_64": ":components_x86_64", "@platforms//cpu:aarch64": ":components_aarch64"}), components = [":core"] + select({"@platforms//cpu:x86_64": [":components_x86_64"], "@platforms//cpu:aarch64": [":components_aarch64"]}))
 debug_symbols_layer(name = "symcrypt-openssl.runtime.debug_symbols", image = ":symcrypt-openssl.runtime")
+# SymCrypt-OpenSSL-Debian/Makefile fills in the release rules/symcrypt-openssl.mk
+# reads from the src/SymCrypt-OpenSSL tag; this is that release's own version.
+expand_template(name = "control", template = "//:src/SymCrypt-OpenSSL-Debian/debian/control", out = "debian/control", substitutions = {"@SYMCRYPT_OPENSSL_RELEASE@": CMAKE_PROJECT_VERSION})
 # Original SymCrypt-OpenSSL-Debian/Makefile uses dpkg-deb with its finalized
 # binary control; it does not run dh_shlibdeps or add runtime Depends.
-runtime_packages(name = "symcrypt-openssl.runtime_metadata", shlibdeps = False, control = "//:src/SymCrypt-OpenSSL-Debian/debian/control", packages = {"symcrypt-openssl": ":symcrypt-openssl.runtime"}, dependencies = ["//openssl:openssl.runtime_metadata", "//openssl:libssl3t64.runtime_metadata"])
+runtime_packages(name = "symcrypt-openssl.runtime_metadata", shlibdeps = False, control = ":control", packages = {"symcrypt-openssl": ":symcrypt-openssl.runtime"}, dependencies = ["//openssl:openssl.runtime_metadata", "//openssl:libssl3t64.runtime_metadata"])
 alias(name = "symcryptunittest", actual = "@symcrypt_src//:symcryptunittest")
 
 native_runtime_binary(

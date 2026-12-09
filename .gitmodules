@@ -4,9 +4,11 @@
 [submodule "src/SymCrypt"]
 	path = src/SymCrypt
 	url = https://github.com/microsoft/SymCrypt
+	branch = v103.13.0
 [submodule "src/SymCrypt-OpenSSL"]
 	path = src/SymCrypt-OpenSSL
 	url = https://github.com/microsoft/SymCrypt-OpenSSL
+	branch = v1.11.3
 [submodule "src/python3"]
 	path = src/python3
 	url = https://salsa.debian.org/cpython-team/python3
