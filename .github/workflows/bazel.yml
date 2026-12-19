@@ -1,0 +1,112 @@
+name: Bazel
+
+# Builds every package's runtime, metadata and debug-symbol targets and runs
+# the presubmit tests, from the commits the submodules are pinned to, for AMD64
+# and ARM64. Both jobs run on AMD64: ARM64 is cross-compiled, as the SONiC
+# registry builds it, because sonic-build-infra's Python build tools (dtrace,
+# the PGO runtime) only run on x86_64. Its tests run under qemu-user.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Bazel (${{ matrix.architecture }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Test timeouts (short, moderate, long, eternal): Bazel's defaults on
+          # AMD64; under QEMU, the budgets the SONiC registry gives cross tests.
+          - architecture: amd64
+            platform: "@sonic_build_infra//platforms:x86_64_trixie"
+            test_timeout: "60,300,900,3600"
+          - architecture: arm64
+            platform: "@sonic_build_infra//platforms:aarch64_trixie"
+            test_timeout: "180,900,2700,7200"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    container:
+      image: debian:trixie-20260918@sha256:9cc080028c43b27d2074d63a5f9caf7166d731494965616c1a6d2827a004585c
+      # Registering qemu-user with the runner's binfmt_misc needs privileges.
+      options: ${{ matrix.architecture == 'arm64' && '--privileged' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git python3 tar unzip xz-utils zstd
+      - name: Run AArch64 programs under QEMU
+        if: matrix.architecture == 'arm64'
+        run: |
+          # libc6:arm64 gives dynamically linked AArch64 programs, such as the
+          # target Python that runs the tests, their loader.
+          dpkg --add-architecture arm64
+          apt-get update
+          apt-get install -y --no-install-recommends qemu-user-binfmt libc6:arm64
+          binfmt=/proc/sys/fs/binfmt_misc
+          entry=$binfmt/qemu-aarch64
+          mountpoint -q "$binfmt" || mount -t binfmt_misc binfmt_misc "$binfmt"
+          # The F flag opens the interpreter at registration, so it works in
+          # every container; replace an entry without it.
+          if [ -e "$entry" ] && ! { grep -qx enabled "$entry" && grep -q '^flags: .*F' "$entry"; }; then
+            echo -1 > "$entry"
+          fi
+          if [ ! -e "$entry" ]; then
+            cat /usr/lib/binfmt.d/qemu-aarch64.conf > "$binfmt/register"
+          fi
+          cat "$entry"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the pinned submodules
+        run: |
+          git config --global --add safe.directory '*'
+          # Bazel archives each pinned commit, so a shallow checkout is enough.
+          git submodule update --init --depth 1 -- \
+            src/openssl src/openssh src/krb5 src/cpython src/python3 \
+            src/SymCrypt-OpenSSL src/golang-debian src/golang-fips
+          # SymCrypt's jitterentropy library is its own submodule.
+          git submodule update --init --recursive --depth 1 -- src/SymCrypt
+      - uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86 # 0.19.0
+        with:
+          bazelisk-version: 1.29.0
+          bazelisk-cache: true
+          repository-cache: true
+          disk-cache: fips-${{ matrix.architecture }}
+          cache-version: "8.5.1"
+      - name: Select and record registry inputs
+        run: python3 -B tools/bazel/registry_inputs.py --registry-mirrors artifacts
+      - name: Build packages and run tests
+        env:
+          # Bazel includes client environment in retained build events.
+          BAZELISK_GITHUB_TOKEN: ""
+        run: |
+          test -z "$(git ls-files MODULE.bazel.lock)"
+          platform=(--platforms='${{ matrix.platform }}'
+            --host_platform=@sonic_build_infra//platforms:x86_64_trixie)
+          bazel build "${platform[@]}" --lockfile_mode=off --keep_going \
+            --target_pattern_file=tools/bazel/presubmit_targets.txt
+          bazel test "${platform[@]}" --lockfile_mode=off \
+            --test_timeout='${{ matrix.test_timeout }}' \
+            //krb5:support_test_base64 //openssh:unit_sshkey_test
+          cp bazel-bin/runtime_packages.json artifacts/
+          git restore .bazelrc
+          git diff --exit-code
+      - name: Upload the package list and registry inputs
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fips-${{ matrix.architecture }}
+          path: artifacts
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 1

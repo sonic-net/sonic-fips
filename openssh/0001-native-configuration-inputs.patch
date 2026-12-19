@@ -1,0 +1,15 @@
+--- a/config.h.in
++++ b/config.h.in
+@@ -1,4 +1,12 @@
+ /* config.h.in.  Generated from configure.ac by autoheader.  */
++
++/* Definitions introduced by the preserved Debian/SONiC configure patches. */
++#undef LIBWRAP
++#undef SYSTEMD_SOCKET_ACTIVATION
++#undef USE_CCAPI
++#undef USE_SECURITY_SESSION_API
++#undef _TIME_BITS
++#undef __MINGW_USE_VC2005_COMPAT
+ 
+ /* Define if building universal (internal helper macro) */
+ #undef AC_APPLE_UNIVERSAL_BUILD

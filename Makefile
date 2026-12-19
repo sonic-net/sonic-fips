@@ -16,6 +16,7 @@ include $(RULES_PATH)/*.mk
 
 # Export environments
 export SYMCRYPT_OPENSSL_VERSION
+export SYMCRYPT_OPENSSL_RELEASE
 export QUILT_REFRESH_ARGS
 export ARCH
 export DEST

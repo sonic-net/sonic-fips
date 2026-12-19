@@ -1,0 +1,10 @@
+# Submodules: Bazel reads their pinned commits through tools/bazel/submodule.bzl.
+src/SymCrypt
+src/SymCrypt-OpenSSL
+src/cpython
+src/golang-debian
+src/golang-fips
+src/krb5
+src/openssh
+src/openssl
+src/python3

@@ -1,20 +1,43 @@
 load("@sonic_build_infra//oci:runtime_packages.bzl", "runtime_packages_group")
 
-exports_files([
-    "LICENSE",
-    "runtime_packages.md",
-    "tools/bazel/configure_flags_test.py",
-    "src/SymCrypt-OpenSSL-Debian/debian/control",
-])
+package(default_visibility = ["//visibility:public"])
 
-# Each producer owns its Debian recipe and target-dependent metadata action.
+# The SONiC patches and package control the Make recipes also use.
+exports_files(glob([
+    "src/*.patch/**",
+    "src/golang/patches/**",
+    "src/SymCrypt-OpenSSL-Debian/debian/**",
+]))
+
 runtime_packages_group(
     name = "runtime_packages.json",
     packages = [
-        "//krb5:runtime_packages.json",
-        "//openssh:runtime_packages.json",
-        "//openssl:runtime_packages.json",
-        "//symcrypt:runtime_packages.json",
+        "//openssl:openssl.runtime_metadata",
+        "//openssl:libssl3t64.runtime_metadata",
+        "//openssl:libssl-dev.runtime_metadata",
+        "//openssl:libssl-doc.runtime_metadata",
+        "//openssh:ssh.runtime_metadata",
+        "//openssh:openssh-client.runtime_metadata",
+        "//openssh:openssh-sftp-server.runtime_metadata",
+        "//openssh:openssh-server.runtime_metadata",
+        "//python:python3.13.runtime_metadata",
+        "//python:python3.13-minimal.runtime_metadata",
+        "//python:libpython3.13.runtime_metadata",
+        "//python:libpython3.13-minimal.runtime_metadata",
+        "//python:libpython3.13-stdlib.runtime_metadata",
+        "//golang:golang-1.26.runtime_metadata",
+        "//golang:golang-1.26-go.runtime_metadata",
+        "//golang:golang-1.26-src.runtime_metadata",
+        "//golang:golang-1.26-doc.runtime_metadata",
+        "//krb5:libk5crypto3.runtime_metadata",
+        "//krb5:libkrb5support0.runtime_metadata",
+        "//krb5:libkrb5-3.runtime_metadata",
+        "//krb5:libgssapi-krb5-2.runtime_metadata",
+        "//krb5:libkadm5clnt-mit12.runtime_metadata",
+        "//krb5:libkadm5srv-mit12.runtime_metadata",
+        "//krb5:libgssrpc4t64.runtime_metadata",
+        "//krb5:krb5-multidev.runtime_metadata",
+        "//krb5:libkrb5-dev.runtime_metadata",
+        "//symcrypt:symcrypt-openssl.runtime_metadata",
     ],
-    visibility = ["//visibility:public"],
 )
